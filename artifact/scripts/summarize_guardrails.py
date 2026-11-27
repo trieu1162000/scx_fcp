@@ -277,12 +277,12 @@ def main() -> int:
         r"\textbf{Scheduler} & \textbf{FPS / 1\% Low} & \textbf{CPU Busy (\%)} & \textbf{Peak $T$ ($^\circ$C)} & \textbf{1T (MB/s)} & \textbf{MT (MB/s)} \\",
         r"\midrule",
     ]
-    for pol in ("eevdf", "scx_lavd", "scx_fcp"):
+    for pol in ("eevdf", "scx_p2dq", "scx_lavd", "scx_fcp"):
         u = summary["ui_guardrail"].get(pol, {})
         t = summary["throughput"].get(pol, {})
         if not u and not t:
             continue
-        lbl = {"eevdf": r"\texttt{EEVDF}", "scx_lavd": r"\scxl{}", "scx_fcp": r"\textbf{\scxfcp{} (Ours)}"}[pol]
+        lbl = {"eevdf": r"\texttt{EEVDF}", "scx_p2dq": r"\scxp{}", "scx_lavd": r"\scxl{}", "scx_fcp": r"\textbf{\scxfcp{} (Ours)}"}[pol]
         fps_s = f"{u.get('effective_fps', 0):.1f} / {u.get('low1_fps', 0):.1f}" if u else "--"
         busy_s = f"{u.get('cpu_util_total_pct', 0):.1f}\\%" if u else "--"
         tmp_s = f"{u['peak_temp_c']:.1f}" if u and u.get("peak_temp_c") else "--"

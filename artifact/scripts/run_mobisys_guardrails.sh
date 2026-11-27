@@ -30,7 +30,7 @@ ARTIFACT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 RUNS=${GUARDRAIL_RUNS:-3}
 UI_DURATION_S=${UI_DURATION_S:-45}
 COOLDOWN_S=${COOLDOWN_S:-20}
-POLICIES_STR=${GUARDRAIL_POLICIES:-"eevdf scx_lavd scx_fcp"}
+POLICIES_STR=${GUARDRAIL_POLICIES:-"eevdf scx_p2dq scx_lavd scx_fcp"}
 OUT_DIR=""
 
 while [ $# -gt 0 ]; do
@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
     --policies) POLICIES_STR="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: $0 [--runs 3] [--duration 45] [--cooldown 20] [--policies \"eevdf scx_lavd scx_fcp\"] [--out DIR]"
+      echo "Usage: $0 [--runs 3] [--duration 45] [--cooldown 20] [--policies \"eevdf scx_p2dq scx_lavd scx_fcp\"] [--out DIR]"
       exit 0
       ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
