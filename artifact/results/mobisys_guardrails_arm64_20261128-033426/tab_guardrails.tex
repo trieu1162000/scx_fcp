@@ -1,0 +1,15 @@
+\begin{table}[t]
+\centering
+\caption{System-level guardrails during contended UI scrolling and standalone CPU throughput ($N=3$).}
+\label{tab:guardrails}
+\scriptsize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Scheduler} & \textbf{FPS / 1\% Low} & \textbf{CPU Busy (\%)} & \textbf{Peak $T$ ($^\circ$C)} & \textbf{1T (MB/s)} & \textbf{MT (MB/s)} \\
+\midrule
+\texttt{EEVDF} & 56.5 / 39.0 & 90.2\% & 63.0 & 109 & 570 \\
+\scxl{} & 40.0 / 17.7 & 92.2\% & 64.1 & 95 & 541 \\
+\textbf{\scxfcp{} (Ours)} & 60.0 / 35.3 & 88.9\% & 63.9 & 168 & 663 \\
+\bottomrule
+\end{tabular}
+\end{table}
