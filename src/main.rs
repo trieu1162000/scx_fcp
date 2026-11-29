@@ -279,6 +279,13 @@ fn main() -> Result<()> {
                     bss.stat_edges_tgid_window_rejected,
                     bss.stat_preempt_kick_capped,
                 );
+                info!(
+                    "[scx_fcp] enq pick_calls={} idle_kicks={} preempt_kicks={} no_target={}",
+                    bss.stat_enq_pick_calls,
+                    bss.stat_enq_idle_kicks,
+                    bss.stat_enq_preempt_kicks,
+                    bss.stat_enq_no_target,
+                );
             }
         }
     }

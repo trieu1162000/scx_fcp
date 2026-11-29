@@ -65,6 +65,10 @@ volatile u64 stat_root_cooldown_blocks;
 volatile u64 stat_edges_budget_rejected;
 volatile u64 stat_edges_tgid_window_rejected;
 volatile u64 stat_preempt_kick_capped;
+volatile u64 stat_enq_pick_calls;
+volatile u64 stat_enq_idle_kicks;
+volatile u64 stat_enq_preempt_kicks;
+volatile u64 stat_enq_no_target;
 
 #define FCP_ROOT_SLEEP_GATE_NS		(1200ULL * NSEC_PER_USEC)
 #define FCP_ROOT_PERIOD_MIN_NS		(3500ULL * NSEC_PER_USEC)
@@ -768,6 +772,7 @@ static __always_inline s32 get_cluster_home_cpu(struct task_struct *p,
 static __always_inline s32 pick_target_cpu(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   s32 prev_cpu, u32 tier,
+					   bool claim_idle,
 					   bool *direct_idle,
 					   s32 *preempt_cpu)
 {
@@ -793,6 +798,11 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 		bool prev_is_big = cpu_is_big(prev_cpu);
 
 		if ((want_big && prev_is_big) || (!want_big && (!prev_is_big || !has_little_cores))) {
+			if (!claim_idle) {
+				scx_bpf_put_cpumask(idle_cpumask);
+				*direct_idle = true;
+				return prev_cpu;
+			}
 			if (scx_bpf_test_and_clear_cpu_idle(prev_cpu)) {
 				scx_bpf_put_cpumask(idle_cpumask);
 				*direct_idle = true;
@@ -806,6 +816,11 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	    bpf_cpumask_test_cpu(home_cpu, p->cpus_ptr) &&
 	    bpf_cpumask_test_cpu(home_cpu, idle_cpumask) &&
 	    (!want_big || cpu_is_big(home_cpu))) {
+		if (!claim_idle) {
+			scx_bpf_put_cpumask(idle_cpumask);
+			*direct_idle = true;
+			return home_cpu;
+		}
 		if (scx_bpf_test_and_clear_cpu_idle(home_cpu)) {
 			scx_bpf_put_cpumask(idle_cpumask);
 			*direct_idle = true;
@@ -872,10 +887,15 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	scx_bpf_put_cpumask(idle_cpumask);
 
 	if (want_big) {
-		if (best_big_idle_cpu >= 0 &&
-		    scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
-			*direct_idle = true;
-			return best_big_idle_cpu;
+		if (best_big_idle_cpu >= 0) {
+			if (!claim_idle) {
+				*direct_idle = true;
+				return best_big_idle_cpu;
+			}
+			if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+				*direct_idle = true;
+				return best_big_idle_cpu;
+			}
 		}
 		if (want_big && best_preempt_cpu >= 0) {
 			*preempt_cpu = best_preempt_cpu;
@@ -883,23 +903,38 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 		}
 		if (home_cpu >= 0)
 			return home_cpu;
-		if (best_little_idle_cpu >= 0 &&
-		    scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
-			*direct_idle = true;
-			return best_little_idle_cpu;
+		if (best_little_idle_cpu >= 0) {
+			if (!claim_idle) {
+				*direct_idle = true;
+				return best_little_idle_cpu;
+			}
+			if (scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
+				*direct_idle = true;
+				return best_little_idle_cpu;
+			}
 		}
 		return scx_bpf_task_cpu(p);
 	}
 
-	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0 &&
-	    scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
-		*direct_idle = true;
-		return best_big_idle_cpu;
+	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
 	}
-	if (best_little_idle_cpu >= 0 &&
-	    scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
-		*direct_idle = true;
-		return best_little_idle_cpu;
+	if (best_little_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_little_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
+			*direct_idle = true;
+			return best_little_idle_cpu;
+		}
 	}
 	return home_cpu >= 0 ? home_cpu : scx_bpf_task_cpu(p);
 }
@@ -937,7 +972,7 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 	tier = classify_task_tier(p, tctx, now);
 	barrier_var(tier);
 
-	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier,
+	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier, true,
 				     &direct_idle, &preempt_cpu);
 	fcp_note_first_big(tctx, tier, target_cpu);
 
@@ -1016,15 +1051,21 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 			bool direct_idle = false;
 			s32 preempt_cpu = -1;
+			stat_enq_pick_calls++;
 			s32 cand = pick_target_cpu(p, tctx, target_cpu,
-						   FCP_TIER_CRITICAL,
+						   FCP_TIER_CRITICAL, false,
 						   &direct_idle, &preempt_cpu);
 
 			if (direct_idle && cand >= 0) {
+				/* Read-only idle lookup: kick, do not claim the bit. */
 				scx_bpf_kick_cpu(cand, SCX_KICK_IDLE);
+				stat_enq_idle_kicks++;
 			} else if (preempt_cpu >= 0) {
 				scx_bpf_kick_cpu(preempt_cpu, SCX_KICK_PREEMPT);
 				stat_preempt_kicks++;
+				stat_enq_preempt_kicks++;
+			} else {
+				stat_enq_no_target++;
 			}
 		}
 		return;
