@@ -824,8 +824,13 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 				break;
 			cpu = i;
 		} else {
-			cpu = (i < 6) ? (s32)(((u32)p->pid + (u32)i) & 15) :
-					(s32)(16 + (((u32)p->pid + (u32)(i - 6)) & 15));
+			u32 idx = ((u32)p->pid + (u32)i) & (MAX_CPUS - 1);
+
+			if (want_big)
+				cpu = (s32)big_cpu_ring[idx];
+			else
+				cpu = (i < 6) ? (s32)little_cpu_ring[idx]
+					      : (s32)big_cpu_ring[idx];
 		}
 		if (cpu < 0 || cpu >= MAX_CPUS || (u32)cpu >= nr_cpu_ids)
 			continue;
