@@ -595,14 +595,23 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	 * window (<= 3.5ms) and woke from a real block within the last 10ms
 	 * (excluding continuous CPU-bound spinners).
 	 */
-	/* Record causal peer wake for any non-spinner waker (slept within 50ms). */
-	if (wctx->last_sleep_at_ns > 0 && now >= wctx->last_sleep_at_ns &&
-	    now - wctx->last_sleep_at_ns <= 50ULL * NSEC_PER_MSEC) {
+	/*
+	 * Same-TGID fan-out is bounded per burst for every same-TGID edge,
+	 * including a burst that follows a long sleep. The peer-wake signal is
+	 * gated by how long the waker has been running since its last wake, not
+	 * by when it started sleeping: a root that slept 60 ms and wakes a
+	 * stage immediately is still causal, while a task that has been running
+	 * for more than 50 ms is treated as a spinner.
+	 */
+	if (wctx->last_sleep_at_ns > 0 &&
+	    wctx->last_woke_at_ns > 0 &&
+	    now >= wctx->last_woke_at_ns &&
+	    now - wctx->last_woke_at_ns <= 50ULL * NSEC_PER_MSEC) {
 		if (wctx->woke_peer < 255)
 			wctx->woke_peer++;
-		if (same_tgid && wctx->woke_same_tgid < 255)
-			wctx->woke_same_tgid++;
 	}
+	if (same_tgid && wctx->woke_same_tgid < 255)
+		wctx->woke_same_tgid++;
 
 	if (!sync_wake &&
 	    (!wctx->last_run_at_ns || now < wctx->last_run_at_ns ||
