@@ -1131,27 +1131,18 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 		return;
 	}
 
-	/* Tier 2: background tasks are steered to LITTLE cores and FCP_DSQ_BACKGROUND. */
-	s32 target_cpu = scx_bpf_task_cpu(p);
+	/*
+	 * Tier 2: background tasks stay on FCP_DSQ_BACKGROUND. Do not insert
+	 * them into a LITTLE CPU's local DSQ: the local DSQ is FIFO and drains
+	 * ahead of fcp_dispatch(), so a burst of background slices would block
+	 * per-CPU kthreads and higher-tier work on that CPU.
+	 */
+	u64 vtime = fcp_get_dsq_vtime(p, tctx);
 
-	if (cpu_is_big(target_cpu))
-		target_cpu = get_cluster_home_cpu(p, false);
-
-	if (LINUX_KERNEL_VERSION >= KERNEL_VERSION(6, 12, 0) &&
-	    target_cpu != scx_bpf_task_cpu(p) &&
-	    target_cpu >= 0 && target_cpu < MAX_CPUS &&
-	    !cpu_is_big(target_cpu) &&
-	    bpf_cpumask_test_cpu(target_cpu, p->cpus_ptr)) {
-		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL_ON | target_cpu,
-				   slice_bg_ns, enq_flags);
-	} else {
-		u64 vtime = fcp_get_dsq_vtime(p, tctx);
-
-		if (time_before(vtime, vtime_now))
-			vtime = vtime_now;
-		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice_bg_ns,
-					 vtime + slice_bg_ns, enq_flags);
-	}
+	if (time_before(vtime, vtime_now))
+		vtime = vtime_now;
+	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice_bg_ns,
+				 vtime + slice_bg_ns, enq_flags);
 	stat_bg_dispatches++;
 }
 
