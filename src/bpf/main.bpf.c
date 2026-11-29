@@ -628,13 +628,12 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	}
 #endif
 #endif
+	/*
+	 * The waker's absolute expiry already carries its frame budget, static or
+	 * adaptive. Do not clamp it with frame_budget_ns here: that would truncate
+	 * an adaptive 60 Hz token when the CLI was tuned for 90/120 Hz.
+	 */
 	expiry = wctx->token_expire_ns;
-	if (wctx->frame_start_ns > 0) {
-		u64 frame_expiry = wctx->frame_start_ns + frame_budget_ns;
-
-		if (frame_expiry < expiry)
-			expiry = frame_expiry;
-	}
 	if (expiry <= now)
 		return;
 
