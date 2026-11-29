@@ -22,6 +22,8 @@ const volatile bool preempt_on_crit_wakeup = true;
 
 const volatile u64 cpu_capacity[MAX_CPUS];
 const volatile u8 is_big_core[MAX_CPUS];
+const volatile u8 big_cpu_ring[MAX_CPUS];
+const volatile u8 little_cpu_ring[MAX_CPUS];
 const volatile u8 has_little_cores = 1;
 
 volatile u64 vtime_now;
@@ -745,38 +747,20 @@ static __always_inline u32 classify_task_tier(struct task_struct *p,
 	return FCP_TIER_BACKGROUND;
 }
 
+/*
+ * The userspace loader builds both rings from the actual capacity map, so the
+ * home CPU follows the real topology instead of assuming that LITTLE cores are
+ * the first half of the CPU numbering.
+ */
 static __always_inline s32 get_cluster_home_cpu(struct task_struct *p,
 						bool want_big)
 {
-	u32 half = (nr_cpu_ids >> 1);
-	u32 mask = 15;
-	s32 cpu;
+	u32 idx = (u32)p->pid & (MAX_CPUS - 1);
+	s32 cpu = want_big ? (s32)big_cpu_ring[idx]
+			   : (s32)little_cpu_ring[idx];
 
-	if (!has_little_cores && nr_cpu_ids > 0) {
-		cpu = (s32)((u32)p->pid % nr_cpu_ids);
-		if (cpu >= 0 && cpu < MAX_CPUS && bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
-			return cpu;
-		return scx_bpf_task_cpu(p);
-	}
-	if (half <= 2) {
-		half = 2;
-		mask = 1;
-	} else if (half <= 4) {
-		half = 4;
-		mask = 3;
-	} else if (half <= 8) {
-		half = 8;
-		mask = 7;
-	} else {
-		half = 16;
-		mask = 15;
-	}
-
-	u32 idx = (u32)p->pid & mask;
-	cpu = want_big ? (s32)(half + idx) : (s32)((u32)p->pid & mask);
-	if (cpu < 0 || (u32)cpu >= nr_cpu_ids)
-		cpu = want_big ? (s32)(nr_cpu_ids - 1) : 0;
-	if (cpu >= 0 && cpu < MAX_CPUS && bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
+	if (cpu >= 0 && (u32)cpu < nr_cpu_ids && cpu < MAX_CPUS &&
+	    bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
 		return cpu;
 	return scx_bpf_task_cpu(p);
 }
@@ -792,7 +776,11 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	s32 best_preempt_cpu = -1;
 	u64 best_big_idle_score = 0, best_little_idle_score = 0;
 	bool want_big = (tier == FCP_TIER_CRITICAL);
-	s32 home_cpu = get_cluster_home_cpu(p, want_big);
+	s32 home_cpu;
+
+	barrier_var(want_big);
+	home_cpu = get_cluster_home_cpu(p, want_big);
+	barrier_var(home_cpu);
 
 	*direct_idle = false;
 	*preempt_cpu = -1;
@@ -864,7 +852,7 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 				best_little_idle_score = score;
 				best_little_idle_cpu = cpu;
 			}
-		} else if (tier == FCP_TIER_CRITICAL && big) {
+		} else if (want_big && big) {
 			struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(cpu);
 
 			if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL &&
@@ -884,7 +872,7 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 			*direct_idle = true;
 			return best_big_idle_cpu;
 		}
-		if (tier == FCP_TIER_CRITICAL && best_preempt_cpu >= 0) {
+		if (want_big && best_preempt_cpu >= 0) {
 			*preempt_cpu = best_preempt_cpu;
 			return best_preempt_cpu;
 		}
@@ -942,6 +930,7 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 	/* The one and only token step, with the real wake flags. */
 	fcp_token_step(p, tctx, wake_flags, now);
 	tier = classify_task_tier(p, tctx, now);
+	barrier_var(tier);
 
 	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier,
 				     &direct_idle, &preempt_cpu);

@@ -169,11 +169,31 @@ fn main() -> Result<()> {
         rodata.slice_intr_ns = opts.slice_intr_us * 1000;
         rodata.slice_bg_ns = opts.slice_bg_us * 1000;
 
+        let mut big_list: Vec<u8> = Vec::new();
+        let mut little_list: Vec<u8> = Vec::new();
         for cpu in 0..nr_cpus {
             rodata.cpu_capacity[cpu] = caps[cpu];
             rodata.is_big_core[cpu] = is_big[cpu];
+            if is_big[cpu] != 0 {
+                big_list.push(cpu as u8);
+            } else {
+                little_list.push(cpu as u8);
+            }
         }
-        rodata.has_little_cores = if is_big.iter().take(nr_cpus).any(|&b| b == 0) { 1 } else { 0 };
+        let max_cpus = fcp_consts_MAX_CPUS as usize;
+        for k in 0..max_cpus {
+            rodata.big_cpu_ring[k] = if !big_list.is_empty() {
+                big_list[k % big_list.len()]
+            } else {
+                (k % nr_cpus.max(1)) as u8
+            };
+            rodata.little_cpu_ring[k] = if !little_list.is_empty() {
+                little_list[k % little_list.len()]
+            } else {
+                (k % nr_cpus.max(1)) as u8
+            };
+        }
+        rodata.has_little_cores = if !little_list.is_empty() { 1 } else { 0 };
     }
 
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
