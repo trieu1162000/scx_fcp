@@ -20,6 +20,10 @@ const volatile u64 slice_bg_ns = 6000000ULL;           /* 6ms slice for backgrou
 const volatile u32 starvation_period = 128;            /* Rescue 1 bg task per N dispatches */
 const volatile bool preempt_on_crit_wakeup = true;
 
+/* LTPO bounds for the adaptive frame budget derived from period_ewma_ns. */
+#define FCP_FRAME_BUDGET_MIN_NS	8333333ULL	/* 120 Hz */
+#define FCP_FRAME_BUDGET_MAX_NS	16666667ULL	/* 60 Hz */
+
 const volatile u64 cpu_capacity[MAX_CPUS];
 const volatile u8 is_big_core[MAX_CPUS];
 const volatile u8 big_cpu_ring[MAX_CPUS];
@@ -69,6 +73,8 @@ volatile u64 stat_enq_pick_calls;
 volatile u64 stat_enq_idle_kicks;
 volatile u64 stat_enq_preempt_kicks;
 volatile u64 stat_enq_no_target;
+volatile u64 stat_root_budget_uses;
+volatile u64 stat_root_budget_sum_ns;
 
 #define FCP_ROOT_SLEEP_GATE_NS		(1200ULL * NSEC_PER_USEC)
 #define FCP_ROOT_PERIOD_MIN_NS		(3500ULL * NSEC_PER_USEC)
@@ -499,6 +505,27 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 }
 
 /*
+ * Effective frame budget for this task. The root's measured wake period
+ * tracks the display refresh rate (LTPO 60/90/120 Hz). Clamp it to the
+ * supported range so a missed frame or an idle pause cannot stretch the
+ * token lifetime indefinitely. Fall back to the CLI budget before the first
+ * measured period.
+ */
+static __always_inline u64 fcp_effective_frame_budget_ns(
+		const struct fcp_task_ctx *tctx)
+{
+	u64 period = tctx->period_ewma_ns;
+
+	if (!period)
+		return frame_budget_ns;
+	if (period < FCP_FRAME_BUDGET_MIN_NS)
+		return FCP_FRAME_BUDGET_MIN_NS;
+	if (period > FCP_FRAME_BUDGET_MAX_NS)
+		return FCP_FRAME_BUDGET_MAX_NS;
+	return period;
+}
+
+/*
  * Compute the token deadline from the absolute frame start carried across
  * inheritance. It never extends token expiry.
  */
@@ -506,13 +533,16 @@ static __always_inline u64 compute_fcp_deadline(struct fcp_task_ctx *tctx,
 						u64 now)
 {
 	u64 elapsed = now > tctx->frame_start_ns ? now - tctx->frame_start_ns : 0;
-	u64 rem = frame_budget_ns > elapsed ? frame_budget_ns - elapsed : 250000ULL;
+	u64 budget = tctx->token_expire_ns > tctx->frame_start_ns ?
+		     tctx->token_expire_ns - tctx->frame_start_ns :
+		     fcp_effective_frame_budget_ns(tctx);
+	u64 rem = budget > elapsed ? budget - elapsed : 250000ULL;
 	u32 depth = tctx->fcp_depth <= MAX_FCP_DEPTH ? tctx->fcp_depth : MAX_FCP_DEPTH;
 	u64 stage_slack = rem / (1 + depth);
 
-	if (rem < (frame_budget_ns * 2) / 5)
+	if (rem < (budget * 2) / 5)
 		stage_slack >>= 2;
-	else if (rem < (frame_budget_ns * 3) / 5)
+	else if (rem < (budget * 3) / 5)
 		stage_slack >>= 1;
 
 	return now + stage_slack;
@@ -659,8 +689,12 @@ static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
 		return;
 	}
 
+	u64 budget = fcp_effective_frame_budget_ns(tctx);
+
 	tctx->frame_start_ns = now;
-	tctx->token_expire_ns = now + frame_budget_ns;
+	tctx->token_expire_ns = now + budget;
+	stat_root_budget_uses++;
+	stat_root_budget_sum_ns += budget;
 	tctx->fcp_depth = 0;
 	tctx->token_service_ns = 0;
 	tctx->token_epoch++;

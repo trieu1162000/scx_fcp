@@ -286,6 +286,16 @@ fn main() -> Result<()> {
                     bss.stat_enq_preempt_kicks,
                     bss.stat_enq_no_target,
                 );
+                let avg_budget = if bss.stat_root_budget_uses > 0 {
+                    bss.stat_root_budget_sum_ns / bss.stat_root_budget_uses
+                } else {
+                    0
+                };
+                info!(
+                    "[scx_fcp] ltpo root_budget_uses={} avg_budget_ns={}",
+                    bss.stat_root_budget_uses,
+                    avg_budget,
+                );
             }
         }
     }
