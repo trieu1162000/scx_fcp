@@ -958,16 +958,12 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 		return scx_bpf_task_cpu(p);
 	}
 
-	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0) {
-		if (!claim_idle) {
-			*direct_idle = true;
-			return best_big_idle_cpu;
-		}
-		if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
-			*direct_idle = true;
-			return best_big_idle_cpu;
-		}
-	}
+	/*
+	 * Tier 1 takes an idle LITTLE core first. If the LITTLE cluster is
+	 * busy, or the topology has no LITTLE cores (TOPO=sym), fall back to
+	 * an idle big core. The CPU is claimed and the task is inserted into
+	 * its local DSQ, so no separate kick is needed.
+	 */
 	if (best_little_idle_cpu >= 0) {
 		if (!claim_idle) {
 			*direct_idle = true;
@@ -976,6 +972,16 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 		if (scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
 			*direct_idle = true;
 			return best_little_idle_cpu;
+		}
+	}
+	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
 		}
 	}
 	return home_cpu >= 0 ? home_cpu : scx_bpf_task_cpu(p);
