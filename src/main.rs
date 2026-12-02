@@ -46,7 +46,7 @@ struct Opts {
     slice_intr_us: u64,
 
     /// Background task time slice in microseconds.
-    #[clap(short = 'b', long, default_value = "6000")]
+    #[clap(short = 'b', long, default_value = "500")]
     slice_bg_us: u64,
 
     /// Comma-separated list of big/Prime CPU IDs (if omitted, reads cpu_capacity sysfs).

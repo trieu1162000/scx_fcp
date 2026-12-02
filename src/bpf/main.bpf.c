@@ -87,6 +87,7 @@ volatile u64 stat_root_budget_sum_ns;
 #define FCP_SAME_TGID_WINDOW_NS		(3500ULL * NSEC_PER_USEC)
 #define FCP_REVOKE_SERVICE_NS		(4000ULL * NSEC_PER_USEC)
 #define FCP_SHORT_YIELD_NS		(50ULL * NSEC_PER_USEC)
+#define FCP_RUNTIME_CAP_NS		(6000ULL * NSEC_PER_USEC)
 
 enum fcp_root_source {
 	FCP_ROOT_SRC_NONE	= 0,
@@ -1190,7 +1191,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 	if (time_before(vtime, vtime_now))
 		vtime = vtime_now;
-	u64 bg_slice = 500000ULL;
+	u64 bg_slice = slice_bg_ns;
 	u64 bg_vtime = (tctx->consec_short_yields >= 8) ? vtime : (vtime + bg_slice);
 	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
 				 bg_vtime, enq_flags);
@@ -1258,7 +1259,7 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 		}
 	}
 	if (prev && (prev->scx.flags & SCX_TASK_QUEUED)) {
-		u64 refill = 500000ULL;
+		u64 refill = slice_bg_ns;
 
 		if (cctx) {
 			if (cctx->curr_tier == FCP_TIER_CRITICAL)
@@ -1311,8 +1312,8 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 
 	runtime_ns = (tctx->last_run_at_ns > 0 && now > tctx->last_run_at_ns) ?
 		     (now - tctx->last_run_at_ns) : 1000;
-	if (runtime_ns > slice_bg_ns)
-		runtime_ns = slice_bg_ns;
+	if (runtime_ns > FCP_RUNTIME_CAP_NS)
+		runtime_ns = FCP_RUNTIME_CAP_NS;
 
 	fcp_token_expire(tctx, now);
 	if (fcp_token_active(tctx, now))
@@ -1325,7 +1326,7 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 		tctx->avg_runtime_ns = ((tctx->avg_runtime_ns * 3) + runtime_ns) >> 2;
 
 		/*
-		 * Revoke a token on a real block after 2.5ms of service, or
+		 * Revoke a token on a real block after 4.0ms of service, or
 		 * after a short run. Preemption does not start a new epoch.
 		 */
 		if (!fcp_root_read(tctx) && fcp_token_active(tctx, now) &&
