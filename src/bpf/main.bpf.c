@@ -16,7 +16,7 @@ const volatile u32 nr_cpu_ids = 4;
 const volatile u64 frame_budget_ns = 16666667ULL;      /* 60Hz = 16.67ms (8.33ms for 120Hz) */
 const volatile u64 slice_crit_ns = 2000000ULL;         /* 2ms fast slice for critical path */
 const volatile u64 slice_intr_ns = 3000000ULL;         /* 3ms slice for interactive tasks */
-const volatile u64 slice_bg_ns = 6000000ULL;           /* 6ms slice for background tasks */
+const volatile u64 slice_bg_ns = 500000ULL;            /* 500us slice for background tasks */
 const volatile u32 starvation_period = 128;            /* Rescue 1 bg task per N dispatches */
 const volatile bool preempt_on_crit_wakeup = true;
 
@@ -1141,8 +1141,9 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 	if (time_before(vtime, vtime_now))
 		vtime = vtime_now;
-	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice_bg_ns,
-				 vtime + slice_bg_ns, enq_flags);
+	u64 bg_slice = 500000ULL;
+	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
+				 vtime + bg_slice, enq_flags);
 	stat_bg_dispatches++;
 }
 
@@ -1159,7 +1160,6 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 			return;
 		}
 	}
-
 	if (big) {
 		if (scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
 			if (cctx)
@@ -1177,7 +1177,8 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 			return;
 		}
 	} else {
-		if (scx_bpf_dsq_move_to_local(FCP_DSQ_INTERACTIVE, 0)) {
+		if (!has_little_cores &&
+		    scx_bpf_dsq_move_to_local(FCP_DSQ_INTERACTIVE, 0)) {
 			if (cctx)
 				cctx->consec_crit_dispatches++;
 			return;
@@ -1187,13 +1188,25 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 				cctx->consec_crit_dispatches = 0;
 			return;
 		}
-		if (scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
+		if (!has_little_cores &&
+		    scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
 			if (cctx)
 				cctx->consec_crit_dispatches++;
 			return;
 		}
 	}
+	if (prev && (prev->scx.flags & SCX_TASK_QUEUED)) {
+		u64 refill = 500000ULL;
 
+		if (cctx) {
+			if (cctx->curr_tier == FCP_TIER_CRITICAL)
+				refill = slice_crit_ns;
+			else if (cctx->curr_tier == FCP_TIER_INTERACTIVE)
+				refill = slice_intr_ns;
+		}
+		scx_bpf_task_set_slice(prev, refill);
+		return;
+	}
 	if (cctx)
 		cctx->curr_tier = FCP_TIER_NONE;
 }
