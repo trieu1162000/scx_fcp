@@ -16,12 +16,18 @@ const volatile u32 nr_cpu_ids = 4;
 const volatile u64 frame_budget_ns = 16666667ULL;      /* 60Hz = 16.67ms (8.33ms for 120Hz) */
 const volatile u64 slice_crit_ns = 2000000ULL;         /* 2ms fast slice for critical path */
 const volatile u64 slice_intr_ns = 3000000ULL;         /* 3ms slice for interactive tasks */
-const volatile u64 slice_bg_ns = 6000000ULL;           /* 6ms slice for background tasks */
+const volatile u64 slice_bg_ns = 500000ULL;            /* 500us slice for background tasks */
 const volatile u32 starvation_period = 128;            /* Rescue 1 bg task per N dispatches */
 const volatile bool preempt_on_crit_wakeup = true;
 
+/* LTPO bounds for the adaptive frame budget derived from period_ewma_ns. */
+#define FCP_FRAME_BUDGET_MIN_NS	8333333ULL	/* 120 Hz */
+#define FCP_FRAME_BUDGET_MAX_NS	16666667ULL	/* 60 Hz */
+
 const volatile u64 cpu_capacity[MAX_CPUS];
 const volatile u8 is_big_core[MAX_CPUS];
+const volatile u8 big_cpu_ring[MAX_CPUS];
+const volatile u8 little_cpu_ring[MAX_CPUS];
 const volatile u8 has_little_cores = 1;
 
 volatile u64 vtime_now;
@@ -63,6 +69,12 @@ volatile u64 stat_root_cooldown_blocks;
 volatile u64 stat_edges_budget_rejected;
 volatile u64 stat_edges_tgid_window_rejected;
 volatile u64 stat_preempt_kick_capped;
+volatile u64 stat_enq_pick_calls;
+volatile u64 stat_enq_idle_kicks;
+volatile u64 stat_enq_preempt_kicks;
+volatile u64 stat_enq_no_target;
+volatile u64 stat_root_budget_uses;
+volatile u64 stat_root_budget_sum_ns;
 
 #define FCP_ROOT_SLEEP_GATE_NS		(1200ULL * NSEC_PER_USEC)
 #define FCP_ROOT_PERIOD_MIN_NS		(3500ULL * NSEC_PER_USEC)
@@ -75,6 +87,7 @@ volatile u64 stat_preempt_kick_capped;
 #define FCP_SAME_TGID_WINDOW_NS		(3500ULL * NSEC_PER_USEC)
 #define FCP_REVOKE_SERVICE_NS		(4000ULL * NSEC_PER_USEC)
 #define FCP_SHORT_YIELD_NS		(50ULL * NSEC_PER_USEC)
+#define FCP_RUNTIME_CAP_NS		(6000ULL * NSEC_PER_USEC)
 
 enum fcp_root_source {
 	FCP_ROOT_SRC_NONE	= 0,
@@ -108,6 +121,7 @@ struct fcp_task_ctx {
 	u8 missed_periods;
 	u8 first_big_checked;
 	u8 root_source;
+	u8 consec_short_yields;
 };
 
 struct {
@@ -493,6 +507,27 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 }
 
 /*
+ * Effective frame budget for this task. The root's measured wake period
+ * tracks the display refresh rate (LTPO 60/90/120 Hz). Clamp it to the
+ * supported range so a missed frame or an idle pause cannot stretch the
+ * token lifetime indefinitely. Fall back to the CLI budget before the first
+ * measured period.
+ */
+static __always_inline u64 fcp_effective_frame_budget_ns(
+		const struct fcp_task_ctx *tctx)
+{
+	u64 period = tctx->period_ewma_ns;
+
+	if (!period)
+		return frame_budget_ns;
+	if (period < FCP_FRAME_BUDGET_MIN_NS)
+		return FCP_FRAME_BUDGET_MIN_NS;
+	if (period > FCP_FRAME_BUDGET_MAX_NS)
+		return FCP_FRAME_BUDGET_MAX_NS;
+	return period;
+}
+
+/*
  * Compute the token deadline from the absolute frame start carried across
  * inheritance. It never extends token expiry.
  */
@@ -500,13 +535,16 @@ static __always_inline u64 compute_fcp_deadline(struct fcp_task_ctx *tctx,
 						u64 now)
 {
 	u64 elapsed = now > tctx->frame_start_ns ? now - tctx->frame_start_ns : 0;
-	u64 rem = frame_budget_ns > elapsed ? frame_budget_ns - elapsed : 250000ULL;
+	u64 budget = tctx->token_expire_ns > tctx->frame_start_ns ?
+		     tctx->token_expire_ns - tctx->frame_start_ns :
+		     fcp_effective_frame_budget_ns(tctx);
+	u64 rem = budget > elapsed ? budget - elapsed : 250000ULL;
 	u32 depth = tctx->fcp_depth <= MAX_FCP_DEPTH ? tctx->fcp_depth : MAX_FCP_DEPTH;
 	u64 stage_slack = rem / (1 + depth);
 
-	if (rem < (frame_budget_ns * 2) / 5)
+	if (rem < (budget * 2) / 5)
 		stage_slack >>= 2;
-	else if (rem < (frame_budget_ns * 3) / 5)
+	else if (rem < (budget * 3) / 5)
 		stage_slack >>= 1;
 
 	return now + stage_slack;
@@ -559,14 +597,23 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	 * window (<= 3.5ms) and woke from a real block within the last 10ms
 	 * (excluding continuous CPU-bound spinners).
 	 */
-	/* Record causal peer wake for any non-spinner waker (slept within 50ms). */
-	if (wctx->last_sleep_at_ns > 0 && now >= wctx->last_sleep_at_ns &&
-	    now - wctx->last_sleep_at_ns <= 50ULL * NSEC_PER_MSEC) {
+	/*
+	 * Same-TGID fan-out is bounded per burst for every same-TGID edge,
+	 * including a burst that follows a long sleep. The peer-wake signal is
+	 * gated by how long the waker has been running since its last wake, not
+	 * by when it started sleeping: a root that slept 60 ms and wakes a
+	 * stage immediately is still causal, while a task that has been running
+	 * for more than 50 ms is treated as a spinner.
+	 */
+	if (wctx->last_sleep_at_ns > 0 &&
+	    wctx->last_woke_at_ns > 0 &&
+	    now >= wctx->last_woke_at_ns &&
+	    now - wctx->last_woke_at_ns <= 50ULL * NSEC_PER_MSEC) {
 		if (wctx->woke_peer < 255)
 			wctx->woke_peer++;
-		if (same_tgid && wctx->woke_same_tgid < 255)
-			wctx->woke_same_tgid++;
 	}
+	if (same_tgid && wctx->woke_same_tgid < 255)
+		wctx->woke_same_tgid++;
 
 	if (!sync_wake &&
 	    (!wctx->last_run_at_ns || now < wctx->last_run_at_ns ||
@@ -592,13 +639,12 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	}
 #endif
 #endif
+	/*
+	 * The waker's absolute expiry already carries its frame budget, static or
+	 * adaptive. Do not clamp it with frame_budget_ns here: that would truncate
+	 * an adaptive 60 Hz token when the CLI was tuned for 90/120 Hz.
+	 */
 	expiry = wctx->token_expire_ns;
-	if (wctx->frame_start_ns > 0) {
-		u64 frame_expiry = wctx->frame_start_ns + frame_budget_ns;
-
-		if (frame_expiry < expiry)
-			expiry = frame_expiry;
-	}
 	if (expiry <= now)
 		return;
 
@@ -653,8 +699,12 @@ static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
 		return;
 	}
 
+	u64 budget = fcp_effective_frame_budget_ns(tctx);
+
 	tctx->frame_start_ns = now;
-	tctx->token_expire_ns = now + frame_budget_ns;
+	tctx->token_expire_ns = now + budget;
+	stat_root_budget_uses++;
+	stat_root_budget_sum_ns += budget;
 	tctx->fcp_depth = 0;
 	tctx->token_service_ns = 0;
 	tctx->token_epoch++;
@@ -684,6 +734,7 @@ static __always_inline void fcp_token_step(struct task_struct *p,
 	fcp_root_admit(p, tctx, now);
 	tctx->woke_peer = 0;
 	tctx->woke_same_tgid = 0;
+	tctx->consec_short_yields = 0;
 
 	if (fcp_root_read(tctx))
 		fcp_token_root_step(tctx, now);
@@ -726,6 +777,8 @@ static __always_inline u32 classify_task_tier(struct task_struct *p,
 {
 	if (fcp_token_active(tctx, now))
 		return FCP_TIER_CRITICAL;
+	if (tctx->consec_short_yields >= 8)
+		return FCP_TIER_BACKGROUND;
 
 #ifndef SCX_FCP_ZERO_HINT
 	if (is_render_pool_comm(p->comm) || is_angle_worker_comm(p->comm))
@@ -745,38 +798,20 @@ static __always_inline u32 classify_task_tier(struct task_struct *p,
 	return FCP_TIER_BACKGROUND;
 }
 
+/*
+ * The userspace loader builds both rings from the actual capacity map, so the
+ * home CPU follows the real topology instead of assuming that LITTLE cores are
+ * the first half of the CPU numbering.
+ */
 static __always_inline s32 get_cluster_home_cpu(struct task_struct *p,
 						bool want_big)
 {
-	u32 half = (nr_cpu_ids >> 1);
-	u32 mask = 15;
-	s32 cpu;
+	u32 idx = (u32)p->pid & (MAX_CPUS - 1);
+	s32 cpu = want_big ? (s32)big_cpu_ring[idx]
+			   : (s32)little_cpu_ring[idx];
 
-	if (!has_little_cores && nr_cpu_ids > 0) {
-		cpu = (s32)((u32)p->pid % nr_cpu_ids);
-		if (cpu >= 0 && cpu < MAX_CPUS && bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
-			return cpu;
-		return scx_bpf_task_cpu(p);
-	}
-	if (half <= 2) {
-		half = 2;
-		mask = 1;
-	} else if (half <= 4) {
-		half = 4;
-		mask = 3;
-	} else if (half <= 8) {
-		half = 8;
-		mask = 7;
-	} else {
-		half = 16;
-		mask = 15;
-	}
-
-	u32 idx = (u32)p->pid & mask;
-	cpu = want_big ? (s32)(half + idx) : (s32)((u32)p->pid & mask);
-	if (cpu < 0 || (u32)cpu >= nr_cpu_ids)
-		cpu = want_big ? (s32)(nr_cpu_ids - 1) : 0;
-	if (cpu >= 0 && cpu < MAX_CPUS && bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
+	if (cpu >= 0 && (u32)cpu < nr_cpu_ids && cpu < MAX_CPUS &&
+	    bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
 		return cpu;
 	return scx_bpf_task_cpu(p);
 }
@@ -784,6 +819,8 @@ static __always_inline s32 get_cluster_home_cpu(struct task_struct *p,
 static __always_inline s32 pick_target_cpu(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   s32 prev_cpu, u32 tier,
+					   u64 now,
+					   bool claim_idle,
 					   bool *direct_idle,
 					   s32 *preempt_cpu)
 {
@@ -792,7 +829,11 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	s32 best_preempt_cpu = -1;
 	u64 best_big_idle_score = 0, best_little_idle_score = 0;
 	bool want_big = (tier == FCP_TIER_CRITICAL);
-	s32 home_cpu = get_cluster_home_cpu(p, want_big);
+	s32 home_cpu;
+
+	barrier_var(want_big);
+	home_cpu = get_cluster_home_cpu(p, want_big || tier == FCP_TIER_INTERACTIVE);
+	barrier_var(home_cpu);
 
 	*direct_idle = false;
 	*preempt_cpu = -1;
@@ -804,7 +845,14 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	    bpf_cpumask_test_cpu(prev_cpu, idle_cpumask)) {
 		bool prev_is_big = cpu_is_big(prev_cpu);
 
-		if ((want_big && prev_is_big) || (!want_big && (!prev_is_big || !has_little_cores))) {
+		if ((want_big && prev_is_big) ||
+		    (tier == FCP_TIER_INTERACTIVE && (prev_is_big || !has_little_cores)) ||
+		    (tier == FCP_TIER_BACKGROUND && (!prev_is_big || !has_little_cores))) {
+			if (!claim_idle) {
+				scx_bpf_put_cpumask(idle_cpumask);
+				*direct_idle = true;
+				return prev_cpu;
+			}
 			if (scx_bpf_test_and_clear_cpu_idle(prev_cpu)) {
 				scx_bpf_put_cpumask(idle_cpumask);
 				*direct_idle = true;
@@ -818,6 +866,11 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	    bpf_cpumask_test_cpu(home_cpu, p->cpus_ptr) &&
 	    bpf_cpumask_test_cpu(home_cpu, idle_cpumask) &&
 	    (!want_big || cpu_is_big(home_cpu))) {
+		if (!claim_idle) {
+			scx_bpf_put_cpumask(idle_cpumask);
+			*direct_idle = true;
+			return home_cpu;
+		}
 		if (scx_bpf_test_and_clear_cpu_idle(home_cpu)) {
 			scx_bpf_put_cpumask(idle_cpumask);
 			*direct_idle = true;
@@ -830,14 +883,19 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	 * a big preemption target. No thermal or utilization term is used.
 	 */
 	#pragma unroll
-	for (s32 i = 0; i < 12; i++) {
+	for (s32 i = 0; i < 32; i++) {
+		if (nr_cpu_ids <= 32 && (u32)i >= nr_cpu_ids)
+			break;
 		if (nr_cpu_ids <= 12) {
-			if ((u32)i >= nr_cpu_ids)
-				break;
 			cpu = i;
 		} else {
-			cpu = (i < 6) ? (s32)(((u32)p->pid + (u32)i) & 15) :
-					(s32)(16 + (((u32)p->pid + (u32)(i - 6)) & 15));
+			u32 idx = ((u32)p->pid + (u32)(now >> 12) + (u32)i) & (MAX_CPUS - 1);
+
+			if (want_big || tier == FCP_TIER_INTERACTIVE)
+				cpu = (s32)big_cpu_ring[idx];
+			else
+				cpu = (i < 16) ? (s32)little_cpu_ring[idx]
+					       : (s32)big_cpu_ring[idx];
 		}
 		if (cpu < 0 || cpu >= MAX_CPUS || (u32)cpu >= nr_cpu_ids)
 			continue;
@@ -864,13 +922,21 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 				best_little_idle_score = score;
 				best_little_idle_cpu = cpu;
 			}
-		} else if (tier == FCP_TIER_CRITICAL && big) {
+		} else if (big && tier != FCP_TIER_BACKGROUND) {
 			struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(cpu);
 
-			if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL &&
-			    cctx->curr_tier != FCP_TIER_NONE) {
-				if (best_preempt_cpu < 0 ||
-				    cctx->curr_tier == FCP_TIER_BACKGROUND)
+			if (!cctx || cctx->curr_tier == FCP_TIER_NONE)
+				continue;
+			if (want_big) {
+				if (cctx->curr_tier != FCP_TIER_CRITICAL) {
+					if (best_preempt_cpu < 0 ||
+					    (cctx->curr_tier == FCP_TIER_BACKGROUND &&
+					     now >= cctx->last_kick_ns + 250000ULL))
+						best_preempt_cpu = cpu;
+				}
+			} else if (cctx->curr_tier == FCP_TIER_BACKGROUND &&
+				   now >= cctx->last_kick_ns + 500000ULL) {
+				if (best_preempt_cpu < 0)
 					best_preempt_cpu = cpu;
 			}
 		}
@@ -879,34 +945,68 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	scx_bpf_put_cpumask(idle_cpumask);
 
 	if (want_big) {
-		if (best_big_idle_cpu >= 0 &&
-		    scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
-			*direct_idle = true;
-			return best_big_idle_cpu;
+		if (best_big_idle_cpu >= 0) {
+			if (!claim_idle) {
+				*direct_idle = true;
+				return best_big_idle_cpu;
+			}
+			if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+				*direct_idle = true;
+				return best_big_idle_cpu;
+			}
 		}
-		if (tier == FCP_TIER_CRITICAL && best_preempt_cpu >= 0) {
+		if (want_big && best_preempt_cpu >= 0) {
 			*preempt_cpu = best_preempt_cpu;
 			return best_preempt_cpu;
 		}
 		if (home_cpu >= 0)
 			return home_cpu;
-		if (best_little_idle_cpu >= 0 &&
-		    scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
-			*direct_idle = true;
-			return best_little_idle_cpu;
+		if (best_little_idle_cpu >= 0) {
+			if (!claim_idle) {
+				*direct_idle = true;
+				return best_little_idle_cpu;
+			}
+			if (scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
+				*direct_idle = true;
+				return best_little_idle_cpu;
+			}
 		}
 		return scx_bpf_task_cpu(p);
 	}
 
-	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0 &&
-	    scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
-		*direct_idle = true;
-		return best_big_idle_cpu;
+	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
 	}
-	if (best_little_idle_cpu >= 0 &&
-	    scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
-		*direct_idle = true;
-		return best_little_idle_cpu;
+	if (tier == FCP_TIER_INTERACTIVE && best_preempt_cpu >= 0) {
+		*preempt_cpu = best_preempt_cpu;
+		return best_preempt_cpu;
+	}
+	if (best_little_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_little_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_little_idle_cpu)) {
+			*direct_idle = true;
+			return best_little_idle_cpu;
+		}
+	}
+	if (best_big_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
 	}
 	return home_cpu >= 0 ? home_cpu : scx_bpf_task_cpu(p);
 }
@@ -942,8 +1042,11 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 	/* The one and only token step, with the real wake flags. */
 	fcp_token_step(p, tctx, wake_flags, now);
 	tier = classify_task_tier(p, tctx, now);
+	barrier_var(tier);
 
-	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier,
+	bool allow_local = has_little_cores && (tier == FCP_TIER_CRITICAL);
+
+	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier, now, allow_local,
 				     &direct_idle, &preempt_cpu);
 	fcp_note_first_big(tctx, tier, target_cpu);
 
@@ -954,18 +1057,9 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 			stat_little_core_placements++;
 	}
 
-	if (direct_idle) {
-		u64 slice = (tier == FCP_TIER_CRITICAL) ? slice_crit_ns :
-			    (tier == FCP_TIER_INTERACTIVE ? slice_intr_ns :
-			     slice_bg_ns);
-
-		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
-		if (tier == FCP_TIER_CRITICAL)
-			stat_crit_dispatches++;
-		else if (tier == FCP_TIER_INTERACTIVE)
-			stat_intr_dispatches++;
-		else
-			stat_bg_dispatches++;
+	if (allow_local && direct_idle) {
+		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice_crit_ns, 0);
+		stat_crit_dispatches++;
 		return target_cpu;
 	}
 
@@ -1008,11 +1102,20 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 		stat_crit_dispatches++;
 
 		if (preempt_on_crit_wakeup && (enq_flags & SCX_ENQ_WAKEUP)) {
-			if (cpu_is_big(target_cpu)) {
+			if (target_cpu >= 0 && target_cpu < MAX_CPUS &&
+			    cpu_is_big(target_cpu)) {
+				const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+				bool is_idle = bpf_cpumask_test_cpu(target_cpu, idle_cpumask);
+
+				scx_bpf_put_cpumask(idle_cpumask);
+				if (is_idle) {
+					scx_bpf_kick_cpu(target_cpu, SCX_KICK_IDLE);
+					return;
+				}
 				struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(target_cpu);
 
-				if (cctx &&
-				    cctx->curr_tier != FCP_TIER_CRITICAL) {
+				if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL) {
+					cctx->last_kick_ns = now;
 					scx_bpf_kick_cpu(target_cpu,
 							 SCX_KICK_PREEMPT);
 					stat_preempt_kicks++;
@@ -1022,15 +1125,24 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 			bool direct_idle = false;
 			s32 preempt_cpu = -1;
+			stat_enq_pick_calls++;
 			s32 cand = pick_target_cpu(p, tctx, target_cpu,
-						   FCP_TIER_CRITICAL,
+						   FCP_TIER_CRITICAL, now, false,
 						   &direct_idle, &preempt_cpu);
 
 			if (direct_idle && cand >= 0) {
+				/* Read-only idle lookup: kick, do not claim the bit. */
 				scx_bpf_kick_cpu(cand, SCX_KICK_IDLE);
+				stat_enq_idle_kicks++;
 			} else if (preempt_cpu >= 0) {
+				struct fcp_cpu_ctx *pcctx = lookup_cpu_ctx(preempt_cpu);
+				if (pcctx)
+					pcctx->last_kick_ns = now;
 				scx_bpf_kick_cpu(preempt_cpu, SCX_KICK_PREEMPT);
 				stat_preempt_kicks++;
+				stat_enq_preempt_kicks++;
+			} else {
+				stat_enq_no_target++;
 			}
 		}
 		return;
@@ -1045,31 +1157,57 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 					 slice_intr_ns, vtime,
 					 enq_flags);
 		stat_intr_dispatches++;
+		if (enq_flags & SCX_ENQ_WAKEUP) {
+			s32 tcpu = scx_bpf_task_cpu(p);
+
+			if (tcpu >= 0 && tcpu < MAX_CPUS) {
+				const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+				bool is_idle = bpf_cpumask_test_cpu(tcpu, idle_cpumask);
+
+				scx_bpf_put_cpumask(idle_cpumask);
+				if (is_idle) {
+					scx_bpf_kick_cpu(tcpu, SCX_KICK_IDLE);
+				} else if (cpu_is_big(tcpu)) {
+					struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(tcpu);
+
+					if (cctx && cctx->curr_tier == FCP_TIER_BACKGROUND) {
+						cctx->last_kick_ns = now;
+						scx_bpf_kick_cpu(tcpu, SCX_KICK_PREEMPT);
+						stat_preempt_kicks++;
+					}
+				}
+			}
+		}
 		return;
 	}
 
-	/* Tier 2: background tasks are steered to LITTLE cores and FCP_DSQ_BACKGROUND. */
-	s32 target_cpu = scx_bpf_task_cpu(p);
+	/*
+	 * Tier 2: background tasks stay on FCP_DSQ_BACKGROUND. Do not insert
+	 * them into a LITTLE CPU's local DSQ: the local DSQ is FIFO and drains
+	 * ahead of fcp_dispatch(), so a burst of background slices would block
+	 * per-CPU kthreads and higher-tier work on that CPU.
+	 */
+	u64 vtime = fcp_get_dsq_vtime(p, tctx);
 
-	if (cpu_is_big(target_cpu))
-		target_cpu = get_cluster_home_cpu(p, false);
-
-	if (LINUX_KERNEL_VERSION >= KERNEL_VERSION(6, 12, 0) &&
-	    target_cpu != scx_bpf_task_cpu(p) &&
-	    target_cpu >= 0 && target_cpu < MAX_CPUS &&
-	    !cpu_is_big(target_cpu) &&
-	    bpf_cpumask_test_cpu(target_cpu, p->cpus_ptr)) {
-		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL_ON | target_cpu,
-				   slice_bg_ns, enq_flags);
-	} else {
-		u64 vtime = fcp_get_dsq_vtime(p, tctx);
-
-		if (time_before(vtime, vtime_now))
-			vtime = vtime_now;
-		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice_bg_ns,
-					 vtime + slice_bg_ns, enq_flags);
-	}
+	if (time_before(vtime, vtime_now))
+		vtime = vtime_now;
+	u64 bg_slice = slice_bg_ns;
+	u64 bg_vtime = (tctx->consec_short_yields >= 8) ? vtime : (vtime + bg_slice);
+	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
+				 bg_vtime, enq_flags);
 	stat_bg_dispatches++;
+	if (enq_flags & SCX_ENQ_WAKEUP) {
+		s32 tcpu = scx_bpf_task_cpu(p);
+
+		if (tcpu >= 0 && tcpu < MAX_CPUS) {
+			const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+			bool is_idle = bpf_cpumask_test_cpu(tcpu, idle_cpumask);
+
+			scx_bpf_put_cpumask(idle_cpumask);
+			if (is_idle)
+				scx_bpf_kick_cpu(tcpu, SCX_KICK_IDLE);
+		}
+	}
 }
 
 void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
@@ -1085,7 +1223,6 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 			return;
 		}
 	}
-
 	if (big) {
 		if (scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
 			if (cctx)
@@ -1103,7 +1240,8 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 			return;
 		}
 	} else {
-		if (scx_bpf_dsq_move_to_local(FCP_DSQ_INTERACTIVE, 0)) {
+		if (!has_little_cores &&
+		    scx_bpf_dsq_move_to_local(FCP_DSQ_INTERACTIVE, 0)) {
 			if (cctx)
 				cctx->consec_crit_dispatches++;
 			return;
@@ -1113,13 +1251,25 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 				cctx->consec_crit_dispatches = 0;
 			return;
 		}
-		if (scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
+		if (!has_little_cores &&
+		    scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
 			if (cctx)
 				cctx->consec_crit_dispatches++;
 			return;
 		}
 	}
+	if (prev && (prev->scx.flags & SCX_TASK_QUEUED)) {
+		u64 refill = slice_bg_ns;
 
+		if (cctx) {
+			if (cctx->curr_tier == FCP_TIER_CRITICAL)
+				refill = slice_crit_ns;
+			else if (cctx->curr_tier == FCP_TIER_INTERACTIVE)
+				refill = slice_intr_ns;
+		}
+		scx_bpf_task_set_slice(prev, refill);
+		return;
+	}
 	if (cctx)
 		cctx->curr_tier = FCP_TIER_NONE;
 }
@@ -1162,9 +1312,8 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 
 	runtime_ns = (tctx->last_run_at_ns > 0 && now > tctx->last_run_at_ns) ?
 		     (now - tctx->last_run_at_ns) : 1000;
-	if (runtime_ns > slice_bg_ns)
-		runtime_ns = slice_bg_ns;
-	tctx->avg_runtime_ns = ((tctx->avg_runtime_ns * 3) + runtime_ns) >> 2;
+	if (runtime_ns > FCP_RUNTIME_CAP_NS)
+		runtime_ns = FCP_RUNTIME_CAP_NS;
 
 	fcp_token_expire(tctx, now);
 	if (fcp_token_active(tctx, now))
@@ -1173,9 +1322,11 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 	if (!runnable) {
 		tctx->last_sleep_at_ns = now;
 		tctx->last_stop_was_block = 1;
+		tctx->consec_short_yields = 0;
+		tctx->avg_runtime_ns = ((tctx->avg_runtime_ns * 3) + runtime_ns) >> 2;
 
 		/*
-		 * Revoke a token on a real block after 2.5ms of service, or
+		 * Revoke a token on a real block after 4.0ms of service, or
 		 * after a short run. Preemption does not start a new epoch.
 		 */
 		if (!fcp_root_read(tctx) && fcp_token_active(tctx, now) &&
@@ -1183,22 +1334,32 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 			fcp_token_revoke(tctx);
 	} else {
 		tctx->last_stop_was_block = 0;
+		if (runtime_ns < FCP_SHORT_YIELD_NS) {
+			if (tctx->consec_short_yields < 255)
+				tctx->consec_short_yields++;
+		} else {
+			tctx->consec_short_yields = 0;
+		}
+		if (tctx->consec_short_yields < 2)
+			tctx->avg_runtime_ns = ((tctx->avg_runtime_ns * 3) + runtime_ns) >> 2;
 		if (tctx->is_frame_root &&
 		    tctx->root_source == FCP_ROOT_SRC_BEHAVIOR &&
 		    tctx->last_woke_at_ns > 0 && now > tctx->last_woke_at_ns &&
 		    now - tctx->last_woke_at_ns > 100ULL * NSEC_PER_MSEC)
 			fcp_root_demote(tctx, now);
-		if (!fcp_root_read(tctx) && fcp_token_active(tctx, now) &&
-		    (tctx->token_service_ns >= FCP_REVOKE_SERVICE_NS ||
+		if (fcp_token_active(tctx, now) &&
+		    ((!fcp_root_read(tctx) &&
+		      tctx->token_service_ns >= FCP_REVOKE_SERVICE_NS) ||
 		     runtime_ns < FCP_SHORT_YIELD_NS))
 			fcp_token_revoke(tctx);
 	}
 
-	/* Charge weighted virtual runtime. */
+	/* Charge weighted virtual runtime; spin-yielders forfeit a slice. */
 	u64 weight = fcp_task_weight(p);
 	if (weight == 0)
 		weight = 100;
-	u64 delta_vtime = (runtime_ns * 100) / weight;
+	u64 charge_ns = (tctx->consec_short_yields >= 2) ? 200000ULL : runtime_ns;
+	u64 delta_vtime = (charge_ns * 100) / weight;
 	fcp_set_dsq_vtime(p, tctx, fcp_get_dsq_vtime(p, tctx) + delta_vtime);
 
 	if (cctx) {

@@ -46,7 +46,7 @@ struct Opts {
     slice_intr_us: u64,
 
     /// Background task time slice in microseconds.
-    #[clap(short = 'b', long, default_value = "6000")]
+    #[clap(short = 'b', long, default_value = "500")]
     slice_bg_us: u64,
 
     /// Comma-separated list of big/Prime CPU IDs (if omitted, reads cpu_capacity sysfs).
@@ -169,11 +169,31 @@ fn main() -> Result<()> {
         rodata.slice_intr_ns = opts.slice_intr_us * 1000;
         rodata.slice_bg_ns = opts.slice_bg_us * 1000;
 
+        let mut big_list: Vec<u8> = Vec::new();
+        let mut little_list: Vec<u8> = Vec::new();
         for cpu in 0..nr_cpus {
             rodata.cpu_capacity[cpu] = caps[cpu];
             rodata.is_big_core[cpu] = is_big[cpu];
+            if is_big[cpu] != 0 {
+                big_list.push(cpu as u8);
+            } else {
+                little_list.push(cpu as u8);
+            }
         }
-        rodata.has_little_cores = if is_big.iter().take(nr_cpus).any(|&b| b == 0) { 1 } else { 0 };
+        let max_cpus = fcp_consts_MAX_CPUS as usize;
+        for k in 0..max_cpus {
+            rodata.big_cpu_ring[k] = if !big_list.is_empty() {
+                big_list[k % big_list.len()]
+            } else {
+                (k % nr_cpus.max(1)) as u8
+            };
+            rodata.little_cpu_ring[k] = if !little_list.is_empty() {
+                little_list[k % little_list.len()]
+            } else {
+                (k % nr_cpus.max(1)) as u8
+            };
+        }
+        rodata.has_little_cores = if !little_list.is_empty() { 1 } else { 0 };
     }
 
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
@@ -258,6 +278,23 @@ fn main() -> Result<()> {
                     bss.stat_edges_budget_rejected,
                     bss.stat_edges_tgid_window_rejected,
                     bss.stat_preempt_kick_capped,
+                );
+                info!(
+                    "[scx_fcp] enq pick_calls={} idle_kicks={} preempt_kicks={} no_target={}",
+                    bss.stat_enq_pick_calls,
+                    bss.stat_enq_idle_kicks,
+                    bss.stat_enq_preempt_kicks,
+                    bss.stat_enq_no_target,
+                );
+                let avg_budget = if bss.stat_root_budget_uses > 0 {
+                    bss.stat_root_budget_sum_ns / bss.stat_root_budget_uses
+                } else {
+                    0
+                };
+                info!(
+                    "[scx_fcp] ltpo root_budget_uses={} avg_budget_ns={}",
+                    bss.stat_root_budget_uses,
+                    avg_budget,
                 );
             }
         }

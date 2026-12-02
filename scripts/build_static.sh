@@ -185,7 +185,13 @@ for profile in $PROFILES; do
 done
 
 BENCH_DIR="$SCX_SUB/tools/scx_fcp_bench"
-[ -d "$BENCH_DIR" ] || BENCH_DIR="$SCX_ROOT/tools/scx_fcp_bench"
+if [ -d "$BENCH_DIR" ]; then
+    :
+elif [ -d "$SCX_ROOT/tools/scx_fcp_bench" ]; then
+    BENCH_DIR="$SCX_ROOT/tools/scx_fcp_bench"
+else
+    BENCH_DIR="$REPO_ROOT/tools/scx_fcp_bench"
+fi
 if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
     BENCH_CC=${BENCH_CC:-${CC:-cc}}
 else

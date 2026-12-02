@@ -142,7 +142,7 @@ control through `cpu.max`.
   (default `16667` for 60 Hz; use `11111` for 90 Hz and `8333` for 120 Hz).
 - `-c`, `--slice-crit-us`: critical slice in microseconds (default `2000`).
 - `-i`, `--slice-intr-us`: interactive slice in microseconds (default `3000`).
-- `-b`, `--slice-bg-us`: background slice in microseconds (default `6000`).
+- `-b`, `--slice-bg-us`: background slice in microseconds (default `500`).
 - `--big-cpus`: comma-separated big or Prime CPU IDs (e.g.
   `--big-cpus 16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31`). If omitted,
   reads `/sys/devices/system/cpu/cpu*/cpu_capacity` and falls back to the upper
