@@ -814,6 +814,7 @@ static __always_inline s32 get_cluster_home_cpu(struct task_struct *p,
 static __always_inline s32 pick_target_cpu(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   s32 prev_cpu, u32 tier,
+					   u64 now,
 					   bool claim_idle,
 					   bool *direct_idle,
 					   s32 *preempt_cpu)
@@ -826,7 +827,7 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	s32 home_cpu;
 
 	barrier_var(want_big);
-	home_cpu = get_cluster_home_cpu(p, want_big);
+	home_cpu = get_cluster_home_cpu(p, want_big || tier == FCP_TIER_INTERACTIVE);
 	barrier_var(home_cpu);
 
 	*direct_idle = false;
@@ -839,7 +840,9 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	    bpf_cpumask_test_cpu(prev_cpu, idle_cpumask)) {
 		bool prev_is_big = cpu_is_big(prev_cpu);
 
-		if ((want_big && prev_is_big) || (!want_big && (!prev_is_big || !has_little_cores))) {
+		if ((want_big && prev_is_big) ||
+		    (tier == FCP_TIER_INTERACTIVE && (prev_is_big || !has_little_cores)) ||
+		    (tier == FCP_TIER_BACKGROUND && (!prev_is_big || !has_little_cores))) {
 			if (!claim_idle) {
 				scx_bpf_put_cpumask(idle_cpumask);
 				*direct_idle = true;
@@ -875,19 +878,19 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	 * a big preemption target. No thermal or utilization term is used.
 	 */
 	#pragma unroll
-	for (s32 i = 0; i < 12; i++) {
+	for (s32 i = 0; i < 32; i++) {
+		if (nr_cpu_ids <= 32 && (u32)i >= nr_cpu_ids)
+			break;
 		if (nr_cpu_ids <= 12) {
-			if ((u32)i >= nr_cpu_ids)
-				break;
 			cpu = i;
 		} else {
-			u32 idx = ((u32)p->pid + (u32)i) & (MAX_CPUS - 1);
+			u32 idx = ((u32)p->pid + (u32)(now >> 12) + (u32)i) & (MAX_CPUS - 1);
 
-			if (want_big)
+			if (want_big || tier == FCP_TIER_INTERACTIVE)
 				cpu = (s32)big_cpu_ring[idx];
 			else
-				cpu = (i < 6) ? (s32)little_cpu_ring[idx]
-					      : (s32)big_cpu_ring[idx];
+				cpu = (i < 16) ? (s32)little_cpu_ring[idx]
+					       : (s32)big_cpu_ring[idx];
 		}
 		if (cpu < 0 || cpu >= MAX_CPUS || (u32)cpu >= nr_cpu_ids)
 			continue;
@@ -914,13 +917,21 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 				best_little_idle_score = score;
 				best_little_idle_cpu = cpu;
 			}
-		} else if (want_big && big) {
+		} else if (big && tier != FCP_TIER_BACKGROUND) {
 			struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(cpu);
 
-			if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL &&
-			    cctx->curr_tier != FCP_TIER_NONE) {
-				if (best_preempt_cpu < 0 ||
-				    cctx->curr_tier == FCP_TIER_BACKGROUND)
+			if (!cctx || cctx->curr_tier == FCP_TIER_NONE)
+				continue;
+			if (want_big) {
+				if (cctx->curr_tier != FCP_TIER_CRITICAL) {
+					if (best_preempt_cpu < 0 ||
+					    (cctx->curr_tier == FCP_TIER_BACKGROUND &&
+					     now >= cctx->last_kick_ns + 250000ULL))
+						best_preempt_cpu = cpu;
+				}
+			} else if (cctx->curr_tier == FCP_TIER_BACKGROUND &&
+				   now >= cctx->last_kick_ns + 500000ULL) {
+				if (best_preempt_cpu < 0)
 					best_preempt_cpu = cpu;
 			}
 		}
@@ -958,12 +969,20 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 		return scx_bpf_task_cpu(p);
 	}
 
-	/*
-	 * Tier 1 takes an idle LITTLE core first. If the LITTLE cluster is
-	 * busy, or the topology has no LITTLE cores (TOPO=sym), fall back to
-	 * an idle big core. The CPU is claimed and the task is inserted into
-	 * its local DSQ, so no separate kick is needed.
-	 */
+	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0) {
+		if (!claim_idle) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
+		if (scx_bpf_test_and_clear_cpu_idle(best_big_idle_cpu)) {
+			*direct_idle = true;
+			return best_big_idle_cpu;
+		}
+	}
+	if (tier == FCP_TIER_INTERACTIVE && best_preempt_cpu >= 0) {
+		*preempt_cpu = best_preempt_cpu;
+		return best_preempt_cpu;
+	}
 	if (best_little_idle_cpu >= 0) {
 		if (!claim_idle) {
 			*direct_idle = true;
@@ -974,7 +993,7 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 			return best_little_idle_cpu;
 		}
 	}
-	if (tier == FCP_TIER_INTERACTIVE && best_big_idle_cpu >= 0) {
+	if (best_big_idle_cpu >= 0) {
 		if (!claim_idle) {
 			*direct_idle = true;
 			return best_big_idle_cpu;
@@ -1020,7 +1039,9 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 	tier = classify_task_tier(p, tctx, now);
 	barrier_var(tier);
 
-	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier, true,
+	bool allow_local = has_little_cores && (tier == FCP_TIER_CRITICAL);
+
+	target_cpu = pick_target_cpu(p, tctx, prev_cpu, tier, now, allow_local,
 				     &direct_idle, &preempt_cpu);
 	fcp_note_first_big(tctx, tier, target_cpu);
 
@@ -1031,18 +1052,9 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 			stat_little_core_placements++;
 	}
 
-	if (direct_idle) {
-		u64 slice = (tier == FCP_TIER_CRITICAL) ? slice_crit_ns :
-			    (tier == FCP_TIER_INTERACTIVE ? slice_intr_ns :
-			     slice_bg_ns);
-
-		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
-		if (tier == FCP_TIER_CRITICAL)
-			stat_crit_dispatches++;
-		else if (tier == FCP_TIER_INTERACTIVE)
-			stat_intr_dispatches++;
-		else
-			stat_bg_dispatches++;
+	if (allow_local && direct_idle) {
+		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice_crit_ns, 0);
+		stat_crit_dispatches++;
 		return target_cpu;
 	}
 
@@ -1085,11 +1097,20 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 		stat_crit_dispatches++;
 
 		if (preempt_on_crit_wakeup && (enq_flags & SCX_ENQ_WAKEUP)) {
-			if (cpu_is_big(target_cpu)) {
+			if (target_cpu >= 0 && target_cpu < MAX_CPUS &&
+			    cpu_is_big(target_cpu)) {
+				const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+				bool is_idle = bpf_cpumask_test_cpu(target_cpu, idle_cpumask);
+
+				scx_bpf_put_cpumask(idle_cpumask);
+				if (is_idle) {
+					scx_bpf_kick_cpu(target_cpu, SCX_KICK_IDLE);
+					return;
+				}
 				struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(target_cpu);
 
-				if (cctx &&
-				    cctx->curr_tier != FCP_TIER_CRITICAL) {
+				if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL) {
+					cctx->last_kick_ns = now;
 					scx_bpf_kick_cpu(target_cpu,
 							 SCX_KICK_PREEMPT);
 					stat_preempt_kicks++;
@@ -1101,7 +1122,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 			s32 preempt_cpu = -1;
 			stat_enq_pick_calls++;
 			s32 cand = pick_target_cpu(p, tctx, target_cpu,
-						   FCP_TIER_CRITICAL, false,
+						   FCP_TIER_CRITICAL, now, false,
 						   &direct_idle, &preempt_cpu);
 
 			if (direct_idle && cand >= 0) {
@@ -1109,6 +1130,9 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 				scx_bpf_kick_cpu(cand, SCX_KICK_IDLE);
 				stat_enq_idle_kicks++;
 			} else if (preempt_cpu >= 0) {
+				struct fcp_cpu_ctx *pcctx = lookup_cpu_ctx(preempt_cpu);
+				if (pcctx)
+					pcctx->last_kick_ns = now;
 				scx_bpf_kick_cpu(preempt_cpu, SCX_KICK_PREEMPT);
 				stat_preempt_kicks++;
 				stat_enq_preempt_kicks++;
@@ -1128,6 +1152,27 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 					 slice_intr_ns, vtime,
 					 enq_flags);
 		stat_intr_dispatches++;
+		if (enq_flags & SCX_ENQ_WAKEUP) {
+			s32 tcpu = scx_bpf_task_cpu(p);
+
+			if (tcpu >= 0 && tcpu < MAX_CPUS) {
+				const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+				bool is_idle = bpf_cpumask_test_cpu(tcpu, idle_cpumask);
+
+				scx_bpf_put_cpumask(idle_cpumask);
+				if (is_idle) {
+					scx_bpf_kick_cpu(tcpu, SCX_KICK_IDLE);
+				} else if (cpu_is_big(tcpu)) {
+					struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(tcpu);
+
+					if (cctx && cctx->curr_tier == FCP_TIER_BACKGROUND) {
+						cctx->last_kick_ns = now;
+						scx_bpf_kick_cpu(tcpu, SCX_KICK_PREEMPT);
+						stat_preempt_kicks++;
+					}
+				}
+			}
+		}
 		return;
 	}
 
@@ -1145,6 +1190,18 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
 				 vtime + bg_slice, enq_flags);
 	stat_bg_dispatches++;
+	if (enq_flags & SCX_ENQ_WAKEUP) {
+		s32 tcpu = scx_bpf_task_cpu(p);
+
+		if (tcpu >= 0 && tcpu < MAX_CPUS) {
+			const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+			bool is_idle = bpf_cpumask_test_cpu(tcpu, idle_cpumask);
+
+			scx_bpf_put_cpumask(idle_cpumask);
+			if (is_idle)
+				scx_bpf_kick_cpu(tcpu, SCX_KICK_IDLE);
+		}
+	}
 }
 
 void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
