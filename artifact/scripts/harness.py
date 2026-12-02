@@ -917,8 +917,27 @@ def execute_with_retries(
     fn,
 ) -> None:
     if resume and (target_dir / "summary.json").is_file() and (target_dir / "manifest.json").is_file():
-        env.log(f"resume: skipping completed {target_dir}")
-        return
+        freeze_path = target_dir.parents[2] / "FREEZE.json"
+        if freeze_path.is_file():
+            try:
+                freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
+                bins = freeze.get("binaries_sha256", {})
+                stale = False
+                for b, expected_sha in bins.items():
+                    p = env.bin_dir / b
+                    if not p.is_file() or sha256_file(p) != expected_sha:
+                        stale = True
+                        break
+                if stale:
+                    env.log(f"resume: binary SHA256 mismatch vs FREEZE.json; re-running {target_dir}")
+                else:
+                    env.log(f"resume: skipping completed {target_dir}")
+                    return
+            except Exception:
+                env.log(f"resume: unreadable FREEZE.json; re-running {target_dir}")
+        else:
+            env.log(f"resume: skipping completed {target_dir}")
+            return
     if target_dir.exists():
         inv_root = target_dir.parent / "_invalid"
         inv_root.mkdir(parents=True, exist_ok=True)
@@ -957,7 +976,10 @@ def rotate(items: list[str], r: int) -> list[str]:
     return items[k:] + items[:k]
 
 
-def write_freeze(out_dir: Path, env: TargetEnv, meta: dict[str, object]) -> None:
+def write_freeze(out_dir: Path, env: TargetEnv, meta: dict[str, object], resume: bool = False) -> None:
+    freeze_path = out_dir / "FREEZE.json"
+    if resume and freeze_path.is_file():
+        return
     out_dir.mkdir(parents=True, exist_ok=True)
     bins = {}
     for b in (*ALL_DAEMON_BINS, "schbench", "scx_detach"):
@@ -1081,10 +1103,12 @@ def run_suite_matrix(
     else:
         env.relaunch_or_prepare_cf(cpus, topo)
 
+    freeze_cpus = 8 if env.platform == "arm64" else cpus
+    freeze_topo = "hardware" if env.platform == "arm64" else topo
     write_freeze(out_dir, env, {
-        "mode": mode, "suite": suite, "cpus": cpus, "topology": topo, "runs": runs,
+        "mode": mode, "suite": suite, "cpus": freeze_cpus, "topology": freeze_topo, "runs": runs,
         "bg_workers": bg_workers, "bpf_stats": bpf_stats, "policies": policies, "bench_ids": bench_ids,
-    })
+    }, resume=resume)
 
     non_proxy, proxy = split_proxy_order(policies)
     for group in (non_proxy, proxy):
