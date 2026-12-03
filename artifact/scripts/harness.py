@@ -96,8 +96,15 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+STAGE_US_BY_HZ: dict[int, int] = {60: 1800, 90: 1400, 120: 1000}
+
+
 def normalize_policy(name: str) -> str:
-    return "scx_p2dq" if name == "scx_p2dq_pelt_off" else name
+    if name == "scx_p2dq_pelt_off":
+        return "scx_p2dq"
+    if name == "scx_fcp_zh":
+        return "scx_fcp_behavioral"
+    return name
 
 
 def ops_matches(expected: str | None, actual: str) -> bool:
@@ -504,8 +511,9 @@ class TargetEnv:
                 raise HarnessError(f"expected sched_ext disabled for {policy}, got {st}/{ops}")
 
         if bg_workers > 0:
+            bg_big_arg = f"--big-cpus {big_cpus}" if big_cpus else ""
             self.start_remote_daemon(
-                f"./fcp_frame_bench --bg-only --bg-workers {bg_workers} >/dev/null 2>&1"
+                f"./fcp_frame_bench --bg-only --bg-workers {bg_workers} --anonymous-comms {bg_big_arg} >/dev/null 2>&1"
             )
             deadline = time.time() + 10
             while time.time() < deadline:
@@ -909,6 +917,29 @@ def write_bpf_overhead_record(
     (run_dir / "bpf_overhead.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
 
 
+def _run_is_valid_resume(env: TargetEnv, target_dir: Path) -> bool:
+    if not ((target_dir / "summary.json").is_file() and (target_dir / "manifest.json").is_file()):
+        return False
+    freeze_path = target_dir.parents[2] / "FREEZE.json"
+    if not freeze_path.is_file():
+        return True
+    try:
+        freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
+        manifest = json.loads((target_dir / "manifest.json").read_text(encoding="utf-8"))
+        bins = freeze.get("binaries_sha256", {})
+        for b, expected_sha in bins.items():
+            p = env.bin_dir / b
+            if not p.is_file() or sha256_file(p) != expected_sha:
+                return False
+        if "bg_workers" in freeze and "bg_workers" in manifest and manifest["bg_workers"] != freeze["bg_workers"]:
+            return False
+        if "topology" in freeze and "topology" in manifest and manifest["topology"] != freeze["topology"]:
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def execute_with_retries(
     env: TargetEnv,
     target_dir: Path,
@@ -917,27 +948,10 @@ def execute_with_retries(
     fn,
 ) -> None:
     if resume and (target_dir / "summary.json").is_file() and (target_dir / "manifest.json").is_file():
-        freeze_path = target_dir.parents[2] / "FREEZE.json"
-        if freeze_path.is_file():
-            try:
-                freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
-                bins = freeze.get("binaries_sha256", {})
-                stale = False
-                for b, expected_sha in bins.items():
-                    p = env.bin_dir / b
-                    if not p.is_file() or sha256_file(p) != expected_sha:
-                        stale = True
-                        break
-                if stale:
-                    env.log(f"resume: binary SHA256 mismatch vs FREEZE.json; re-running {target_dir}")
-                else:
-                    env.log(f"resume: skipping completed {target_dir}")
-                    return
-            except Exception:
-                env.log(f"resume: unreadable FREEZE.json; re-running {target_dir}")
-        else:
+        if _run_is_valid_resume(env, target_dir):
             env.log(f"resume: skipping completed {target_dir}")
             return
+        env.log(f"resume: provenance or SHA256 mismatch vs FREEZE.json; re-running {target_dir}")
     if target_dir.exists():
         inv_root = target_dir.parent / "_invalid"
         inv_root.mkdir(parents=True, exist_ok=True)
@@ -990,31 +1004,104 @@ def write_freeze(out_dir: Path, env: TargetEnv, meta: dict[str, object], resume:
     (out_dir / "FREEZE.json").write_text(json.dumps(freeze, indent=2) + "\n", encoding="utf-8")
 
 
+def resolve_bg_workers(cli_bg: int | None, cpus: int) -> int:
+    if cli_bg is not None:
+        return cli_bg
+    env_bg = os.environ.get("BG_WORKERS", "").strip()
+    if env_bg:
+        return int(env_bg)
+    return max(1, (3 * cpus) // 4)
+
+
+def calibrate_cell_iters(
+    env: TargetEnv,
+    cpus: int,
+    topo: str,
+    cell_dir: Path | None = None,
+    resume: bool = False,
+) -> int:
+    if resume and cell_dir is not None and (cell_dir / "calibration.json").is_file():
+        try:
+            cached = json.loads((cell_dir / "calibration.json").read_text(encoding="utf-8"))
+            cached_iters = int(cached.get("iters_per_us", 0))
+            if cached_iters > 0:
+                env.log(f"resume: reusing calibrated iters_per_us={cached_iters} from {cell_dir / 'calibration.json'}")
+                return cached_iters
+        except Exception:
+            pass
+
+    if env.platform == "x86_64":
+        env.ensure_host_vcpu_topology(cpus, topo, apply_if_needed=True)
+    env.stop_all_daemons()
+    if env.platform == "x86_64" and env.read_proxy_exec() == "1":
+        env.reboot_guest_reset_proxy(cpus, topo)
+
+    big_cpus = env.big_cpus_arg(cpus, topo)
+    big_arg = f"--big-cpus {big_cpus}" if big_cpus else ""
+    samples: list[int] = []
+    for _ in range(3):
+        raw = env.shell(
+            f"'{env.remote_dir}/fcp_frame_bench' --scheduler calib "
+            f"--frames 2 --hz 90 --stages 4 --stage-us 1000 --bg-workers 0 "
+            f"--anonymous-comms {big_arg}",
+            timeout=60,
+        ).strip().splitlines()[-1]
+        obj = json.loads(raw)
+        val = int(obj["iters_per_us"])
+        if val <= 0:
+            raise HarnessError(f"invalid calibrated iters_per_us: {obj}")
+        samples.append(val)
+
+    median_iters = sorted(samples)[len(samples) // 2]
+    env.log(f"calibrated iters_per_us={median_iters} (samples={samples}) for cpus={cpus} topo={topo}")
+    if cell_dir is not None:
+        cell_dir.mkdir(parents=True, exist_ok=True)
+        (cell_dir / "calibration.json").write_text(
+            json.dumps(
+                {
+                    "created_at": utc_now(),
+                    "platform": env.platform,
+                    "cpus": cpus,
+                    "topology": topo,
+                    "samples": samples,
+                    "iters_per_us": median_iters,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return median_iters
+
+
 def cmd_micro(args: argparse.Namespace) -> None:
     out_dir = Path(args.out).resolve()
     env = TargetEnv(out_dir / "campaign.log")
     cpus_list = [4] if args.quick else [int(x) for x in args.cpus.split()]
     topos = ["dl"] if args.quick else args.topos.split()
     runs = 1 if args.quick else args.runs
-    policies = [normalize_policy(p) for p in args.policies.split(",") if p.strip()]
+    policies = [normalize_policy(p.strip()) for p in args.policies.split(",") if p.strip()]
     if env.platform == "arm64":
         policies = [p for p in policies if p != "eevdf_proxy_exec"]
-        cpus_list = [8]
-        topos = ["device"]
+        env.ensure_root_and_ready()
+        env.stage_binaries()
+        actual_cpus = int(env.shell("nproc", timeout=15).strip())
+        cpus_list = [actual_cpus]
+        topos = ["hardware"]
 
     write_freeze(out_dir, env, {
         "mode": "micro", "suite": args.suite, "cpus_list": cpus_list, "topos": topos,
         "runs": runs, "frames": args.frames, "hz": args.hz, "stages": args.stages, "stage_us": args.stage_us,
         "policies": policies,
-    })
+    }, resume=args.resume)
 
     non_proxy, proxy = split_proxy_order(policies)
     for cpus in cpus_list:
-        bg = 6 if env.platform == "arm64" else max(2, (3 * cpus) // 4)
+        bg = args.bg_workers if args.bg_workers is not None else max(1, (3 * cpus) // 4)
         for topo in topos:
             cell_dir = out_dir / f"{cpus}vcpu_{topo}"
             if args.resume and all(
-                (cell_dir / pol / f"run-{r:02d}" / "summary.json").is_file()
+                _run_is_valid_resume(env, cell_dir / pol / f"run-{r:02d}")
                 for pol in policies for r in range(1, runs + 1)
             ):
                 env.log(f"resume: skipping completed cell {cell_dir.name}")
@@ -1025,6 +1112,11 @@ def cmd_micro(args: argparse.Namespace) -> None:
                 env.ensure_root_and_ready()
                 env.stage_binaries()
             env.set_bpf_stats(0)
+            calib_iters = (
+                calibrate_cell_iters(env, cpus, topo, cell_dir=cell_dir, resume=args.resume)
+                if args.suite in ("fcp", "all")
+                else 0
+            )
             for group in (non_proxy, proxy):
                 if not group:
                     continue
@@ -1032,10 +1124,22 @@ def cmd_micro(args: argparse.Namespace) -> None:
                     for pol in rotate(group, r):
                         rdir = cell_dir / pol / f"run-{r:02d}"
 
-                        def do_micro_run(stage: Path, _pol=pol, _r=r, _cpus=cpus, _topo=topo, _bg=bg) -> None:
-                            vb = env.ensure_host_vcpu_topology(_cpus, _topo, apply_if_needed=True) if env.platform == "x86_64" else {}
+                        def do_micro_run(
+                            stage: Path,
+                            _pol=pol,
+                            _r=r,
+                            _cpus=cpus,
+                            _topo=topo,
+                            _bg=bg,
+                            _iters=calib_iters,
+                        ) -> None:
+                            vb = (
+                                env.ensure_host_vcpu_topology(_cpus, _topo, apply_if_needed=True)
+                                if env.platform == "x86_64"
+                                else {"platform": env.platform, "topology": "hardware"}
+                            )
                             att = env.attach_policy(_pol, _cpus, _topo, bg_workers=0)
-                            bench_big = ",".join(str(i) for i in range(_cpus)) if (env.platform == "x86_64" and _topo == "sym") else str(att["big_cpus"])
+                            bench_big = str(att["big_cpus"])
                             big_arg = f"--big-cpus {bench_big}" if bench_big else ""
                             summary: dict[str, object] = {}
 
@@ -1043,7 +1147,8 @@ def cmd_micro(args: argparse.Namespace) -> None:
                                 raw = env.shell(
                                     f"'{env.remote_dir}/fcp_frame_bench' --scheduler '{_pol}' "
                                     f"--frames {args.frames} --hz {args.hz} --stages {args.stages} "
-                                    f"--stage-us {args.stage_us} --bg-workers {_bg} {big_arg}",
+                                    f"--stage-us {args.stage_us} --bg-workers {_bg} "
+                                    f"--iters-per-us {_iters} --anonymous-comms {big_arg}",
                                     timeout=90,
                                 ).strip().splitlines()[-1]
                                 fcp_obj = json.loads(raw)
@@ -1067,12 +1172,17 @@ def cmd_micro(args: argparse.Namespace) -> None:
                                 summary["schbench_recorded"] = True
 
                             af = env.verify_policy_still_active(_pol, bg_workers=0)
-                            va = env.ensure_host_vcpu_topology(_cpus, _topo, apply_if_needed=False) if env.platform == "x86_64" else {}
+                            va = (
+                                env.ensure_host_vcpu_topology(_cpus, _topo, apply_if_needed=False)
+                                if env.platform == "x86_64"
+                                else {"platform": env.platform, "topology": "hardware"}
+                            )
                             env.stop_all_daemons()
 
                             (stage / "manifest.json").write_text(json.dumps({
-                                "mode": "micro", "policy": _pol, "run": _r, "cpus": _cpus, "topology": _topo,
-                                "bg_workers": _bg, "attached": att, "after_state": af, "vcpu_before": vb, "vcpu_after": va,
+                                "mode": "micro", "policy": _pol, "run": _r, "platform": env.platform,
+                                "cpus": _cpus, "topology": _topo, "bg_workers": _bg, "iters_per_us": _iters,
+                                "attached": att, "after_state": af, "vcpu_before": vb, "vcpu_after": va,
                             }, indent=2) + "\n", encoding="utf-8")
                             (stage / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
@@ -1081,13 +1191,122 @@ def cmd_micro(args: argparse.Namespace) -> None:
     env.log(f"MICRO_CAMPAIGN_COMPLETE: {out_dir}")
 
 
+def cmd_pipeline(args: argparse.Namespace) -> None:
+    out_dir = Path(args.out).resolve()
+    env = TargetEnv(out_dir / "campaign.log")
+    rates = [int(x) for x in re.split(r"[\s,]+", args.rates.strip()) if x]
+    runs = 1 if args.quick else args.runs
+    policies = [normalize_policy(p.strip()) for p in args.policies.split(",") if p.strip()]
+    cpus = args.cpus
+    topo = args.topo
+
+    if env.platform == "arm64":
+        policies = [p for p in policies if p != "eevdf_proxy_exec"]
+        env.ensure_root_and_ready()
+        env.stage_binaries()
+        actual_cpus = int(env.shell("nproc", timeout=15).strip())
+        cpus = actual_cpus
+        topo = "hardware"
+    else:
+        env.relaunch_or_prepare_cf(cpus, topo)
+
+    bg_workers = resolve_bg_workers(args.bg_workers, cpus)
+    env.set_bpf_stats(0)
+    calib_iters = calibrate_cell_iters(env, cpus, topo, cell_dir=out_dir, resume=args.resume)
+    stage_us_by_hz = {hz: STAGE_US_BY_HZ.get(hz, max(500, int(round(108000 / hz)))) for hz in rates}
+
+    write_freeze(out_dir, env, {
+        "mode": "pipeline",
+        "cpus": cpus,
+        "topology": topo,
+        "rates": rates,
+        "stage_us_by_hz": {str(k): v for k, v in stage_us_by_hz.items()},
+        "frames": args.frames,
+        "stages": args.stages,
+        "runs": runs,
+        "bg_workers": bg_workers,
+        "iters_per_us": calib_iters,
+        "policies": policies,
+    }, resume=args.resume)
+
+    non_proxy, proxy = split_proxy_order(policies)
+    for group in (non_proxy, proxy):
+        if not group:
+            continue
+        for r in range(1, runs + 1):
+            for hz in rates:
+                stage_us = stage_us_by_hz[hz]
+                for pol in rotate(group, r):
+                    rdir = out_dir / f"{hz}hz" / pol / f"run-{r:02d}"
+
+                    def do_pipeline_run(
+                        stage: Path,
+                        _pol=pol,
+                        _r=r,
+                        _hz=hz,
+                        _stage_us=stage_us,
+                    ) -> None:
+                        vb = (
+                            env.ensure_host_vcpu_topology(cpus, topo, apply_if_needed=True)
+                            if env.platform == "x86_64"
+                            else {"platform": env.platform, "topology": "hardware"}
+                        )
+                        att = env.attach_policy(_pol, cpus, topo, bg_workers=0)
+                        bench_big = str(att["big_cpus"])
+                        big_arg = f"--big-cpus {bench_big}" if bench_big else ""
+
+                        raw = env.shell(
+                            f"'{env.remote_dir}/fcp_frame_bench' --scheduler '{_pol}' "
+                            f"--frames {args.frames} --hz {_hz} --stages {args.stages} "
+                            f"--stage-us {_stage_us} --bg-workers {bg_workers} "
+                            f"--iters-per-us {calib_iters} --anonymous-comms {big_arg}",
+                            timeout=120,
+                        ).strip().splitlines()[-1]
+                        fcp_obj = json.loads(raw)
+                        if not (0 < fcp_obj["p50_ms"] <= fcp_obj["p95_ms"] <= fcp_obj["p99_ms"]):
+                            raise HarnessError(f"invalid fcp_frame_bench percentiles: {fcp_obj}")
+                        (stage / "fcp_frame_bench.json").write_text(json.dumps(fcp_obj, indent=2) + "\n", encoding="utf-8")
+
+                        af = env.verify_policy_still_active(_pol, bg_workers=0)
+                        va = (
+                            env.ensure_host_vcpu_topology(cpus, topo, apply_if_needed=False)
+                            if env.platform == "x86_64"
+                            else {"platform": env.platform, "topology": "hardware"}
+                        )
+                        env.stop_all_daemons()
+
+                        (stage / "manifest.json").write_text(json.dumps({
+                            "mode": "pipeline",
+                            "policy": _pol,
+                            "run": _r,
+                            "hz": _hz,
+                            "stage_us": _stage_us,
+                            "frames": args.frames,
+                            "stages": args.stages,
+                            "platform": env.platform,
+                            "cpus": cpus,
+                            "topology": topo,
+                            "bg_workers": bg_workers,
+                            "iters_per_us": calib_iters,
+                            "attached": att,
+                            "after_state": af,
+                            "vcpu_before": vb,
+                            "vcpu_after": va,
+                        }, indent=2) + "\n", encoding="utf-8")
+                        (stage / "summary.json").write_text(json.dumps({"fcp_frame_bench": fcp_obj}, indent=2) + "\n", encoding="utf-8")
+
+                    execute_with_retries(env, rdir, args.max_attempts, args.resume, do_pipeline_run)
+                    env.log(f"pipeline ok: {hz}hz {topo} {pol} run-{r:02d}")
+    env.log(f"PIPELINE_CAMPAIGN_COMPLETE: {out_dir}")
+
+
 def run_suite_matrix(
     mode: str,
     out_dir: Path,
     cpus: int,
     topo: str,
     runs: int,
-    bg_workers: int,
+    bg_workers: int | None,
     policies: list[str],
     suite: str,
     bench_ids: list[int],
@@ -1100,14 +1319,16 @@ def run_suite_matrix(
         policies = [p for p in policies if p != "eevdf_proxy_exec"]
         env.ensure_root_and_ready()
         env.stage_binaries()
+        actual_cpus = int(env.shell("nproc", timeout=15).strip())
+        cpus = actual_cpus
+        topo = "hardware"
     else:
         env.relaunch_or_prepare_cf(cpus, topo)
 
-    freeze_cpus = 8 if env.platform == "arm64" else cpus
-    freeze_topo = "hardware" if env.platform == "arm64" else topo
+    resolved_bg = resolve_bg_workers(bg_workers, cpus)
     write_freeze(out_dir, env, {
-        "mode": mode, "suite": suite, "cpus": freeze_cpus, "topology": freeze_topo, "runs": runs,
-        "bg_workers": bg_workers, "bpf_stats": bpf_stats, "policies": policies, "bench_ids": bench_ids,
+        "mode": mode, "suite": suite, "cpus": cpus, "topology": topo, "runs": runs,
+        "bg_workers": resolved_bg, "bpf_stats": bpf_stats, "policies": policies, "bench_ids": bench_ids,
     }, resume=resume)
 
     non_proxy, proxy = split_proxy_order(policies)
@@ -1120,14 +1341,14 @@ def run_suite_matrix(
                     jb_dir = out_dir / "jankbench" / pol / f"run-{r:02d}"
                     execute_with_retries(
                         env, jb_dir, max_attempts, resume,
-                        lambda stg, _p=pol, _r=r: run_jankbench_once(env, stg, _p, _r, cpus, topo, bg_workers, bench_ids, bpf_stats),
+                        lambda stg, _p=pol, _r=r: run_jankbench_once(env, stg, _p, _r, cpus, topo, resolved_bg, bench_ids, bpf_stats),
                     )
                     env.log(f"{mode} jankbench ok: {topo} {pol} run-{r:02d}")
                 if suite in ("uibench", "all"):
                     ub_dir = out_dir / "uibench" / pol / f"run-{r:02d}"
                     execute_with_retries(
                         env, ub_dir, max_attempts, resume,
-                        lambda stg, _p=pol, _r=r: run_uibench_once(env, stg, _p, _r, cpus, topo, bg_workers, bpf_stats),
+                        lambda stg, _p=pol, _r=r: run_uibench_once(env, stg, _p, _r, cpus, topo, resolved_bg, bpf_stats),
                     )
                     env.log(f"{mode} uibench ok: {topo} {pol} run-{r:02d}")
     env.log(f"{mode.upper()}_CAMPAIGN_COMPLETE: {out_dir}")
@@ -1137,16 +1358,22 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    platform = os.environ.get("PLATFORM", "x86_64")
     default_cpus = int(os.environ.get("CPUS", "32"))
     default_topo = os.environ.get("TOPO", "dl")
     default_runs = int(os.environ.get("RUNS", "10"))
-    default_bg = int(os.environ.get("BG_WORKERS", str((3 * default_cpus) // 4)))
     default_max_att = int(os.environ.get("MAX_ATTEMPTS", "3"))
+    default_pols = (
+        "eevdf,scx_p2dq,scx_lavd,scx_fcp"
+        if platform == "arm64"
+        else "eevdf,eevdf_proxy_exec,scx_p2dq,scx_lavd,scx_fcp"
+    )
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
 
     p_smoke = sub.add_parser("smoke")
     p_smoke.add_argument("--topo", default=default_topo)
     p_smoke.add_argument("--cpus", type=int, default=default_cpus)
+    p_smoke.add_argument("--bg-workers", type=int, default=None)
     p_smoke.add_argument("--out", default=str(ARTIFACT_DIR / "results" / f"smoke_{stamp}"))
 
     p_micro = sub.add_parser("micro")
@@ -1157,20 +1384,35 @@ def main() -> int:
     p_micro.add_argument("--hz", type=int, default=int(os.environ.get("MICRO_HZ", "90")))
     p_micro.add_argument("--stages", type=int, default=int(os.environ.get("MICRO_STAGES", "4")))
     p_micro.add_argument("--stage-us", type=int, default=int(os.environ.get("MICRO_STAGE_US", "1800")))
+    p_micro.add_argument("--bg-workers", type=int, default=None)
     p_micro.add_argument("--suite", choices=("fcp", "schbench", "all"), default="all")
-    p_micro.add_argument("--policies", default=os.environ.get("POLICIES", "eevdf,eevdf_proxy_exec,scx_p2dq,scx_lavd,scx_fcp_behavioral,scx_fcp"))
+    p_micro.add_argument("--policies", default=os.environ.get("POLICIES", default_pols))
     p_micro.add_argument("--max-attempts", type=int, default=default_max_att)
     p_micro.add_argument("--quick", action="store_true")
     p_micro.add_argument("--resume", action="store_true")
     p_micro.add_argument("--out", default=str(ARTIFACT_DIR / "results" / f"micro_{stamp}"))
 
+    p_pipe = sub.add_parser("pipeline")
+    p_pipe.add_argument("--cpus", type=int, default=default_cpus)
+    p_pipe.add_argument("--topo", default=default_topo)
+    p_pipe.add_argument("--rates", default="60 90 120")
+    p_pipe.add_argument("--frames", type=int, default=100)
+    p_pipe.add_argument("--stages", type=int, default=4)
+    p_pipe.add_argument("--runs", type=int, default=default_runs)
+    p_pipe.add_argument("--bg-workers", type=int, default=None)
+    p_pipe.add_argument("--policies", default=os.environ.get("POLICIES", default_pols))
+    p_pipe.add_argument("--max-attempts", type=int, default=default_max_att)
+    p_pipe.add_argument("--quick", action="store_true")
+    p_pipe.add_argument("--resume", action="store_true")
+    p_pipe.add_argument("--out", default=str(ARTIFACT_DIR / "results" / f"pipeline_{default_topo}_{stamp}"))
+
     p_macro = sub.add_parser("macro")
     p_macro.add_argument("--cpus", type=int, default=default_cpus)
     p_macro.add_argument("--topo", default=default_topo)
     p_macro.add_argument("--runs", type=int, default=default_runs)
-    p_macro.add_argument("--bg-workers", type=int, default=default_bg)
+    p_macro.add_argument("--bg-workers", type=int, default=None)
     p_macro.add_argument("--suite", choices=("all", "jankbench", "uibench"), default="all")
-    p_macro.add_argument("--policies", default=os.environ.get("POLICIES", "eevdf,eevdf_proxy_exec,scx_p2dq,scx_lavd,scx_fcp_behavioral,scx_fcp"))
+    p_macro.add_argument("--policies", default=os.environ.get("POLICIES", default_pols))
     p_macro.add_argument("--bench-ids", default="0,1,2,3,4,5,6,7")
     p_macro.add_argument("--max-attempts", type=int, default=default_max_att)
     p_macro.add_argument("--quick", action="store_true")
@@ -1181,9 +1423,9 @@ def main() -> int:
     p_ovh.add_argument("--cpus", type=int, default=default_cpus)
     p_ovh.add_argument("--topo", default=default_topo)
     p_ovh.add_argument("--runs", type=int, default=3)
-    p_ovh.add_argument("--bg-workers", type=int, default=0)
+    p_ovh.add_argument("--bg-workers", type=int, default=None)
     p_ovh.add_argument("--suite", choices=("all", "jankbench", "uibench"), default="all")
-    p_ovh.add_argument("--policies", default=os.environ.get("OVERHEAD_POLICIES", "scx_p2dq,scx_lavd,scx_fcp_behavioral,scx_fcp"))
+    p_ovh.add_argument("--policies", default=os.environ.get("OVERHEAD_POLICIES", "scx_p2dq,scx_lavd,scx_fcp"))
     p_ovh.add_argument("--bench-ids", default="0,1,2,3,4,5,6,7")
     p_ovh.add_argument("--max-attempts", type=int, default=default_max_att)
     p_ovh.add_argument("--quick", action="store_true")
@@ -1194,8 +1436,8 @@ def main() -> int:
     p_abl.add_argument("--cpus", type=int, default=default_cpus)
     p_abl.add_argument("--topo", default="dl")
     p_abl.add_argument("--runs", type=int, default=5)
-    p_abl.add_argument("--bg-workers", type=int, default=default_bg)
-    p_abl.add_argument("--policies", default=os.environ.get("ABLATION_POLICIES", "scx_fcp_notoken,scx_fcp_nofanout,scx_fcp_behavioral,scx_fcp"))
+    p_abl.add_argument("--bg-workers", type=int, default=None)
+    p_abl.add_argument("--policies", default=os.environ.get("ABLATION_POLICIES", "scx_fcp_notoken,scx_fcp_nofanout,scx_fcp_named,scx_fcp"))
     p_abl.add_argument("--bench-ids", default="0,1,2,3,4,5,6,7")
     p_abl.add_argument("--max-attempts", type=int, default=default_max_att)
     p_abl.add_argument("--quick", action="store_true")
@@ -1207,16 +1449,20 @@ def main() -> int:
         cmd_micro(args)
         return 0
 
+    if args.cmd == "pipeline":
+        cmd_pipeline(args)
+        return 0
+
     if args.cmd == "smoke":
-        pols = [normalize_policy(p) for p in os.environ.get("POLICIES", "eevdf,eevdf_proxy_exec,scx_p2dq,scx_lavd,scx_fcp_behavioral,scx_fcp").split(",")]
+        pols = [normalize_policy(p.strip()) for p in os.environ.get("POLICIES", default_pols).split(",") if p.strip()]
         run_suite_matrix(
             mode="smoke", out_dir=Path(args.out).resolve(), cpus=args.cpus, topo=args.topo,
-            runs=1, bg_workers=(3 * args.cpus) // 4, policies=pols, suite="jankbench",
+            runs=1, bg_workers=args.bg_workers, policies=pols, suite="jankbench",
             bench_ids=[0], bpf_stats=0, max_attempts=2, resume=False,
         )
         return 0
 
-    pols = [normalize_policy(p) for p in args.policies.split(",") if p.strip()]
+    pols = [normalize_policy(p.strip()) for p in args.policies.split(",") if p.strip()]
     bids = [0] if args.quick else [int(x) for x in args.bench_ids.split(",") if x.strip()]
     runs = 1 if args.quick else args.runs
     suite = "jankbench" if (args.cmd == "ablation" or (args.cmd == "overhead" and args.quick)) else args.suite

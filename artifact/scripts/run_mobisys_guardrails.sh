@@ -13,7 +13,7 @@
 #      - Runs Geekbench 6 automatically if installed on device, AND runs an
 #        open deterministic CPU compute throughput check (0% starvation proof).
 #   3. Mini Concurrency Load Sweep (0, C/4, C/2, 3C/4, C bg workers @ 90 Hz
-#      with explicit -f 11111 us frame budget, >=600 frames/run).
+#      using adaptive LTPO period lock & fixed calibrated iters_per_us, >=600 frames/run).
 #
 # Usage (SA8155P physical board):
 #   source ./artifact/sa8155.env && ./artifact/pipeline.sh guardrails
@@ -106,13 +106,37 @@ NCPU=$(rsh "nproc" | tr -d '\r')
 KERNEL_REL=$(rsh "uname -r" | tr -d '\r')
 echo "  Device   : ${NCPU} cores, kernel ${KERNEL_REL}"
 
-# Resolve scx_fcp binary on device (prefer pure behavioral zero-hint binary if present)
-FCP_BIN="$REMOTE_DIR/scx_fcp_behavioral"
-if [ "$(rsh "[ -x '$FCP_BIN' ] && echo yes || echo no" | tr -d '\r')" != "yes" ]; then
-  FCP_BIN="$REMOTE_DIR/scx_fcp"
+TOPO=${TOPO:-dl}
+BIG_CPUS_CSV=""
+BIG_CPUS_ARG=""
+if [ "${PLATFORM:-x86_64}" = "x86_64" ] && [ "$TOPO" = "dl" ] && [ "$NCPU" -ge 2 ]; then
+  HALF_CPU=$(( NCPU / 2 ))
+  for (( _c = HALF_CPU; _c < NCPU; _c++ )); do
+    BIG_CPUS_CSV="${BIG_CPUS_CSV:+$BIG_CPUS_CSV,}$_c"
+  done
+  BIG_CPUS_ARG="--big-cpus $BIG_CPUS_CSV"
 fi
-echo "  scx_fcp  : $FCP_BIN"
+
+# Resolve scx_fcp binary on device (use scx_fcp directly; fallback to scx_fcp_behavioral only if absent)
+FCP_BIN="$REMOTE_DIR/scx_fcp"
+if [ "$(rsh "[ -x '$FCP_BIN' ] && echo yes || echo no" | tr -d '\r')" != "yes" ]; then
+  FCP_BIN="$REMOTE_DIR/scx_fcp_behavioral"
+fi
+echo "  scx_fcp  : $FCP_BIN${BIG_CPUS_ARG:+ ($BIG_CPUS_ARG)}"
 rsh "mkdir -p '$REMOTE_DIR/stats'" >/dev/null 2>&1 || true
+
+WM_SIZE=$(rsh "wm size 2>/dev/null || true" | tr -d '\r' | grep -Eo '[0-9]+x[0-9]+' | tail -n 1 || true)
+if [[ "$WM_SIZE" =~ ^([0-9]+)x([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[2]}" -gt 0 ]; then
+  SCREEN_W=${BASH_REMATCH[1]}
+  SCREEN_H=${BASH_REMATCH[2]}
+else
+  SCREEN_W=1080
+  SCREEN_H=1920
+fi
+SWIPE_X=$(( SCREEN_W / 2 ))
+SWIPE_Y1=$(( (SCREEN_H * 3) / 4 ))
+SWIPE_Y2=$(( SCREEN_H / 4 ))
+echo "  Screen   : ${SCREEN_W}x${SCREEN_H} (swipe x=${SWIPE_X}, y=${SWIPE_Y1}<->${SWIPE_Y2})"
 
 HAS_BENCH=0
 HAS_BG_ONLY=0
@@ -169,10 +193,14 @@ detach_schedulers() {
 
 attach_scheduler() {
   local pol=$1
-  local budget_us=${2:-16667}
+  local budget_us=${2:-}
   detach_schedulers
   local log_file="$REMOTE_DIR/stats/guard_${pol}.log"
   rsh ": > '$log_file' && chmod 666 '$log_file'" >/dev/null 2>&1 || true
+  local fcp_budget_arg=""
+  if [ -n "$budget_us" ]; then
+    fcp_budget_arg="-f '$budget_us'"
+  fi
   case "$pol" in
     eevdf)
       ;;
@@ -183,13 +211,14 @@ attach_scheduler() {
       rsh_bg "'$REMOTE_DIR/scx_p2dq' --enable-pelt false >'$log_file' 2>&1"
       ;;
     scx_fcp)
-      rsh_bg "'$FCP_BIN' -f '$budget_us' -s 1 >'$log_file' 2>&1"
+      rsh_bg "'$FCP_BIN' $fcp_budget_arg -s 1 $BIG_CPUS_ARG >'$log_file' 2>&1"
       ;;
   esac
+  local budget_lbl=${budget_us:-default}
   if [ "$pol" = "eevdf" ]; then
     local st
     st=$(rsh "cat /sys/kernel/sched_ext/state 2>/dev/null || echo disabled" | tr -d '\r')
-    echo "    [sched_ext=$st] policy=$pol (budget=${budget_us}us)"
+    echo "    [sched_ext=$st] policy=$pol (budget=${budget_lbl})"
     return 0
   fi
   local waited=0
@@ -197,7 +226,7 @@ attach_scheduler() {
   while [ "$waited" -lt 60 ]; do
     st=$(rsh "cat /sys/kernel/sched_ext/state 2>/dev/null || echo disabled" | tr -d '\r')
     if [ "$st" = "enabled" ]; then
-      echo "    [sched_ext=$st] policy=$pol (budget=${budget_us}us)"
+      echo "    [sched_ext=$st] policy=$pol (budget=${budget_lbl})"
       return 0
     fi
     sleep 0.5
@@ -248,9 +277,58 @@ read -r -a POL_LIST <<< "$POLICIES_STR"
 BG_CNT=$(( (3 * NCPU) / 4 ))
 [ "$BG_CNT" -lt 1 ] && BG_CNT=1
 
+REMOTE_SHAS=$(rsh "
+  for b in scx_fcp scx_fcp_behavioral scx_fcp_named scx_fcp_notoken scx_fcp_nofanout scx_lavd scx_p2dq scx_bpfland fcp_frame_bench schbench scx_detach; do
+    if [ -f '$REMOTE_DIR/'\"\$b\" ]; then
+      s=\$(sha256sum '$REMOTE_DIR/'\"\$b\" 2>/dev/null | awk '{print \$1}')
+      [ -n \"\$s\" ] && echo \"\$b \$s\"
+    fi
+  done
+" | tr -d '\r' || true)
+
+FREEZE_OUT="$OUT_DIR/FREEZE.json" \
+FREEZE_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+FREEZE_PLAT="${PLATFORM:-x86_64}" \
+FREEZE_SER="$SERIAL" \
+FREEZE_NCPU="$NCPU" \
+FREEZE_TOPO="$( [ "${PLATFORM:-x86_64}" = "arm64" ] && echo hardware || echo "$TOPO" )" \
+FREEZE_KERNEL="$KERNEL_REL" \
+FREEZE_BG="$BG_CNT" \
+FREEZE_RUNS="$RUNS" \
+FREEZE_DUR="$UI_DURATION_S" \
+FREEZE_POLS="$POLICIES_STR" \
+FREEZE_SHAS="$REMOTE_SHAS" \
+python3 - <<'PY'
+import json, os
+from pathlib import Path
+
+bins = {}
+for ln in os.environ.get("FREEZE_SHAS", "").splitlines():
+    parts = ln.split()
+    if len(parts) == 2:
+        bins[parts[0]] = parts[1]
+
+freeze = {
+    "created_at": os.environ["FREEZE_TS"],
+    "mode": "guardrails",
+    "platform": os.environ["FREEZE_PLAT"],
+    "serial": os.environ["FREEZE_SER"],
+    "cpus": int(os.environ["FREEZE_NCPU"]),
+    "ncpu": int(os.environ["FREEZE_NCPU"]),
+    "topology": os.environ["FREEZE_TOPO"],
+    "kernel_release": os.environ["FREEZE_KERNEL"],
+    "bg_workers": int(os.environ["FREEZE_BG"]),
+    "runs": int(os.environ["FREEZE_RUNS"]),
+    "ui_duration_s": int(os.environ["FREEZE_DUR"]),
+    "policies": os.environ["FREEZE_POLS"].split(),
+    "binaries_sha256": bins,
+}
+Path(os.environ["FREEZE_OUT"]).write_text(json.dumps(freeze, indent=2) + "\n", encoding="utf-8")
+PY
+
 start_bg_contention() {
   if [ "$HAS_BENCH" = "1" ] && [ "$HAS_BG_ONLY" = "1" ]; then
-    rsh_bg "'$REMOTE_DIR/fcp_frame_bench' --bg-only --bg-workers '$BG_CNT' >/dev/null 2>&1"
+    rsh_bg "'$REMOTE_DIR/fcp_frame_bench' --bg-only --bg-workers '$BG_CNT' --anonymous-comms $BIG_CPUS_ARG >/dev/null 2>&1"
   else
     # Fallback for older fcp_frame_bench without --bg-only: spawn pure-CPU awk spinners
     rsh_bg "sh -c 'for i in \$(seq 1 $BG_CNT); do awk \"BEGIN{while(1)x++}\" >/dev/null 2>&1 & done; wait'"
@@ -297,7 +375,7 @@ for run in $(seq 1 "$RUNS"); do
     detach_schedulers
     sleep "$COOLDOWN_S"
 
-    attach_scheduler "$pol" 16667
+    attach_scheduler "$pol"
     rsh "am start -W -n '$UI_ACT' >/dev/null 2>&1 || true; sleep 2; dumpsys gfxinfo '$UI_PKG' reset >/dev/null 2>&1 || true"
 
     capture_snapshot "$CELL_DIR/snap_before.txt"
@@ -308,8 +386,8 @@ for run in $(seq 1 "$RUNS"); do
       : > '$REMOTE_DIR/stats/therm_trace.txt'
       END_TS=\$(( \$(date +%s) + $UI_DURATION_S ))
       while [ \$(date +%s) -lt \$END_TS ]; do
-        input swipe 500 1400 500 350 180 >/dev/null 2>&1 || true
-        input swipe 500 350 500 1400 180 >/dev/null 2>&1 || true
+        input swipe $SWIPE_X $SWIPE_Y1 $SWIPE_X $SWIPE_Y2 180 >/dev/null 2>&1 || true
+        input swipe $SWIPE_X $SWIPE_Y2 $SWIPE_X $SWIPE_Y1 180 >/dev/null 2>&1 || true
         for z in /sys/class/thermal/thermal_zone*/temp; do cat \$z 2>/dev/null; done | sort -nr | head -n 1 >> '$REMOTE_DIR/stats/therm_trace.txt'
       done
     " || true
@@ -337,7 +415,7 @@ for run in $(seq 1 "$RUNS"); do
     TP_DIR="$OUT_DIR/throughput/${pol}/run-${run}"
     mkdir -p "$TP_DIR"
     echo "  -> Throughput Run $run/$RUNS | Policy: $pol"
-    attach_scheduler "$pol" 16667
+    attach_scheduler "$pol"
 
     # Deterministic 15s Single-Core & Multi-Core SHA256/CPU throughput (MB/s)
     # Time on host (64-bit Ubuntu) to avoid Android toybox date/mksh integer issues
@@ -361,19 +439,41 @@ for run in $(seq 1 "$RUNS"); do
 done
 
 # -----------------------------------------------------------------------------
-# PART 3: Mini Background Load Sweep (0, C/4, C/2, 3C/4, C) @ 90 Hz (-f 11111)
+# PART 3: Mini Background Load Sweep (0, C/4, C/2, 3C/4, C) @ 90 Hz
 # -----------------------------------------------------------------------------
 if [ "$HAS_BENCH" = "1" ]; then
   echo ""
-  echo "[3/3] Running Mini 90Hz Load Sweep (600 frames/point, -f 11111us)..."
+  echo "[3/3] Running Mini 90Hz Load Sweep (600 frames/point, calibrated iters_per_us)..."
   mkdir -p "$OUT_DIR/load_sweep"
   HZ_FLAG=""
   if [ "$HAS_HZ_FLAG" = "1" ]; then HZ_FLAG="--hz 90"; fi
+
+  detach_schedulers
+  CALIB_SAMPLES=()
+  for _ci in 1 2 3; do
+    CALIB_JSON=$(rsh "'$REMOTE_DIR/fcp_frame_bench' --scheduler calib --frames 2 $HZ_FLAG --stages 4 --stage-us 1000 --bg-workers 0 --anonymous-comms $BIG_CPUS_ARG" | tr -d '\r' | tail -n 1)
+    C_VAL=$(python3 -c 'import json,sys; print(int(json.loads(sys.argv[1])["iters_per_us"]))' "$CALIB_JSON")
+    CALIB_SAMPLES+=("$C_VAL")
+  done
+  CALIB_ITERS=$(printf '%s\n' "${CALIB_SAMPLES[@]}" | sort -n | sed -n '2p')
+  echo "  Calibrated iters_per_us=$CALIB_ITERS (samples: ${CALIB_SAMPLES[*]})"
+  CALIB_OUT="$OUT_DIR/load_sweep/calibration.json" \
+  CALIB_ITERS_ENV="$CALIB_ITERS" \
+  CALIB_SAMPLES_ENV="${CALIB_SAMPLES[*]}" \
+  python3 - <<'PY'
+import json, os
+from pathlib import Path
+Path(os.environ["CALIB_OUT"]).write_text(json.dumps({
+    "iters_per_us": int(os.environ["CALIB_ITERS_ENV"]),
+    "samples": [int(x) for x in os.environ["CALIB_SAMPLES_ENV"].split()],
+}, indent=2) + "\n", encoding="utf-8")
+PY
+
   W1=$(( NCPU / 4 )); W2=$(( NCPU / 2 )); W3=$(( (3 * NCPU) / 4 )); W4=$NCPU
   for bg in 0 "$W1" "$W2" "$W3" "$W4"; do
     for pol in "${POL_LIST[@]}"; do
-      attach_scheduler "$pol" 11111
-      rsh "'$REMOTE_DIR/fcp_frame_bench' --scheduler '${pol}_bg${bg}' --frames 600 $HZ_FLAG --stages 4 --stage-us 1200 --bg-workers '$bg' --anonymous-comms" \
+      attach_scheduler "$pol"
+      rsh "'$REMOTE_DIR/fcp_frame_bench' --scheduler '${pol}_bg${bg}' --frames 600 $HZ_FLAG --stages 4 --stage-us 1200 --bg-workers '$bg' --iters-per-us '$CALIB_ITERS' --anonymous-comms $BIG_CPUS_ARG" \
         >> "$OUT_DIR/load_sweep/sweep_90hz.jsonl"
     done
   done

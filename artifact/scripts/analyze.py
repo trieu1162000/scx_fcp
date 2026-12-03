@@ -11,9 +11,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sqlite3
 import statistics
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _rel_path(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return path.name
 
 FLING_NAMES = ("List View Fling", "Image List View Fling", "Shadow Grid Fling")
 JANKBENCH_ORDER = (
@@ -65,6 +75,56 @@ def assert_real_series(label: str, series: list[float]) -> None:
             raise ValueError(f"{label}: non-finite value {v}")
 
 
+def _residency_pcts(obj: dict[str, object]) -> tuple[float, float, float]:
+    little_s = float(obj.get("little_stage_samples", 0))
+    big_s = float(obj.get("big_stage_samples", 0))
+    gold_s = float(obj.get("gold_stage_samples", 0))
+    prime_s = float(obj.get("prime_stage_samples", 0))
+    tot_s = little_s + big_s
+    if tot_s <= 0.0:
+        return 0.0, 0.0, 0.0
+    return (
+        100.0 * little_s / tot_s,
+        100.0 * gold_s / tot_s,
+        100.0 * prime_s / tot_s,
+    )
+
+
+def verify_manifest_consistency(scope_dir: Path, freeze: dict[str, object] | None = None) -> None:
+    manifests: list[tuple[Path, dict[str, object]]] = []
+    for mf in sorted(scope_dir.rglob("manifest.json")):
+        rel_parts = mf.relative_to(scope_dir).parts
+        if any(part.startswith(("_", ".")) for part in rel_parts):
+            continue
+        if not mf.parent.name.startswith("run-"):
+            continue
+        manifests.append((mf, json.loads(mf.read_text(encoding="utf-8"))))
+
+    if not manifests:
+        return
+
+    bg_vals = {int(m["bg_workers"]) for _, m in manifests if "bg_workers" in m and m["bg_workers"] is not None}
+    if len(bg_vals) > 1:
+        raise ValueError(f"{scope_dir}: inconsistent bg_workers across run manifests: {sorted(bg_vals)}")
+
+    topo_vals = {str(m["topology"]) for _, m in manifests if "topology" in m and m["topology"] is not None}
+    if len(topo_vals) > 1:
+        raise ValueError(f"{scope_dir}: inconsistent topology across run manifests: {sorted(topo_vals)}")
+
+    cpu_vals = {int(m["cpus"]) for _, m in manifests if "cpus" in m and m["cpus"] is not None}
+    if len(cpu_vals) > 1:
+        raise ValueError(f"{scope_dir}: inconsistent cpus across run manifests: {sorted(cpu_vals)}")
+
+    if freeze:
+        if freeze.get("bg_workers") is not None and bg_vals and int(freeze["bg_workers"]) not in bg_vals:
+            raise ValueError(
+                f"{scope_dir}: manifest bg_workers {sorted(bg_vals)} != FREEZE.json bg_workers {freeze['bg_workers']}"
+            )
+        if freeze.get("topology") is not None and topo_vals and str(freeze["topology"]) not in topo_vals:
+            raise ValueError(
+                f"{scope_dir}: manifest topology {sorted(topo_vals)} != FREEZE.json topology {freeze['topology']!r}"
+            )
+
 def summarize_micro(root: Path) -> dict[str, object]:
     cells: dict[str, dict[str, object]] = {}
     for cell_dir in sorted(p for p in root.iterdir() if p.is_dir() and "vcpu_" in p.name):
@@ -81,6 +141,7 @@ def summarize_micro(root: Path) -> dict[str, object]:
                     obj = json.loads(fp.read_text(encoding="utf-8"))
                     if not (0 < obj["p50_ms"] <= obj["p95_ms"] <= obj["p99_ms"]):
                         raise ValueError(f"{fp}: percentile order violation")
+                    silver_pct, gold_pct, prime_pct = _residency_pcts(obj)
                     fcp_runs.append({
                         "run": int(rd.name.split("-")[-1]),
                         "frames": obj["frames"],
@@ -90,6 +151,9 @@ def summarize_micro(root: Path) -> dict[str, object]:
                         "p99_ms": obj["p99_ms"],
                         "jank90_pct": obj["jank90_pct"],
                         "big_residency_pct": obj["big_residency_pct"],
+                        "silver_pct": round(silver_pct, 2),
+                        "gold_pct": round(gold_pct, 2),
+                        "prime_pct": round(prime_pct, 2),
                     })
                 sp = rd / "schbench.json"
                 if sp.is_file():
@@ -106,6 +170,9 @@ def summarize_micro(root: Path) -> dict[str, object]:
             p99, p99_sd = mean_sd([r["p99_ms"] for r in fcp_runs])
             j90, j90_sd = mean_sd([r["jank90_pct"] for r in fcp_runs])
             bres, bres_sd = mean_sd([r["big_residency_pct"] for r in fcp_runs])
+            sil, sil_sd = mean_sd([r["silver_pct"] for r in fcp_runs])
+            gld, gld_sd = mean_sd([r["gold_pct"] for r in fcp_runs])
+            prm, prm_sd = mean_sd([r["prime_pct"] for r in fcp_runs])
             assert_real_series(f"{cell_name}.{pol}", [r["mean_ms"] for r in fcp_runs])
             cells[cell_name][pol] = {
                 "runs": len(fcp_runs),
@@ -115,10 +182,103 @@ def summarize_micro(root: Path) -> dict[str, object]:
                 "p99_ms": round(p99, 3), "p99_sd": round(p99_sd, 3),
                 "jank90_pct": round(j90, 2), "jank90_sd": round(j90_sd, 2),
                 "big_residency_pct": round(bres, 2), "big_residency_sd": round(bres_sd, 2),
+                "silver_pct": round(sil, 2), "silver_sd": round(sil_sd, 2),
+                "gold_pct": round(gld, 2), "gold_sd": round(gld_sd, 2),
+                "prime_pct": round(prm, 2), "prime_sd": round(prm_sd, 2),
                 "schbench_wakeup_p99_us": round(statistics.fmean(sb_p99_us), 1) if sb_p99_us else None,
                 "run_series": fcp_runs,
             }
-    return {"mode": "micro", "root": str(root), "cells": cells}
+    return {"mode": "micro", "root": _rel_path(root), "cells": cells}
+
+
+def summarize_pipeline(root: Path, freeze: dict[str, object] | None = None) -> dict[str, object]:
+    freeze = freeze or {}
+    rate_dirs: list[tuple[int, Path]] = []
+    for p in root.iterdir():
+        if p.is_dir():
+            m = re.fullmatch(r"(\d+)hz", p.name)
+            if m:
+                rate_dirs.append((int(m.group(1)), p))
+    rate_dirs.sort(key=lambda item: item[0])
+
+    rates_out: dict[str, dict[str, object]] = {}
+    for hz, rdir_root in rate_dirs:
+        rate_key = rdir_root.name
+        rates_out[rate_key] = {}
+        jank_field = f"jank{hz}_pct"
+        for pol_dir in sorted(p for p in rdir_root.iterdir() if p.is_dir() and not p.name.startswith("_")):
+            pol = pol_dir.name
+            fcp_runs = []
+            for rd in sorted(pol_dir.glob("run-*")):
+                fp = rd / "fcp_frame_bench.json"
+                if not fp.is_file():
+                    continue
+                obj = json.loads(fp.read_text(encoding="utf-8"))
+                if not (0 < obj["p50_ms"] <= obj["p95_ms"] <= obj["p99_ms"]):
+                    raise ValueError(f"{fp}: percentile order violation")
+                jank_val = float(obj.get(jank_field, obj.get("jank90_pct", 0.0)))
+                silver_pct, gold_pct, prime_pct = _residency_pcts(obj)
+                fcp_runs.append({
+                    "run": int(rd.name.split("-")[-1]),
+                    "frames": obj["frames"],
+                    "hz": obj.get("hz", hz),
+                    "iters_per_us": obj.get("iters_per_us"),
+                    "mean_ms": float(obj["mean_ms"]),
+                    "p50_ms": float(obj["p50_ms"]),
+                    "p95_ms": float(obj["p95_ms"]),
+                    "p99_ms": float(obj["p99_ms"]),
+                    "jank_pct": jank_val,
+                    "big_residency_pct": float(obj["big_residency_pct"]),
+                    "silver_pct": silver_pct,
+                    "gold_pct": gold_pct,
+                    "prime_pct": prime_pct,
+                })
+            if not fcp_runs:
+                continue
+            means, means_sd = mean_sd([r["mean_ms"] for r in fcp_runs])
+            p50, p50_sd = mean_sd([r["p50_ms"] for r in fcp_runs])
+            p95, p95_sd = mean_sd([r["p95_ms"] for r in fcp_runs])
+            p99, p99_sd = mean_sd([r["p99_ms"] for r in fcp_runs])
+            jk, jk_sd = mean_sd([r["jank_pct"] for r in fcp_runs])
+            bres, bres_sd = mean_sd([r["big_residency_pct"] for r in fcp_runs])
+            sil, sil_sd = mean_sd([r["silver_pct"] for r in fcp_runs])
+            gld, gld_sd = mean_sd([r["gold_pct"] for r in fcp_runs])
+            prm, prm_sd = mean_sd([r["prime_pct"] for r in fcp_runs])
+            if not (p50 <= p95 + 1e-6 and p95 <= p99 + 1e-6):
+                raise ValueError(f"Pipeline {rate_key}.{pol}: aggregated percentile violation ({p50}, {p95}, {p99})")
+            assert_real_series(f"{rate_key}.{pol}", [r["mean_ms"] for r in fcp_runs])
+            rates_out[rate_key][pol] = {
+                "runs": len(fcp_runs),
+                "mean_ms": round(means, 3), "mean_sd": round(means_sd, 3),
+                "p50_ms": round(p50, 3), "p50_sd": round(p50_sd, 3),
+                "p95_ms": round(p95, 3), "p95_sd": round(p95_sd, 3),
+                "p99_ms": round(p99, 3), "p99_sd": round(p99_sd, 3),
+                "jank_pct": round(jk, 2), "jank_sd": round(jk_sd, 2),
+                "big_residency_pct": round(bres, 2), "big_residency_sd": round(bres_sd, 2),
+                "silver_pct": round(sil, 2), "silver_sd": round(sil_sd, 2),
+                "gold_pct": round(gld, 2), "gold_sd": round(gld_sd, 2),
+                "prime_pct": round(prm, 2), "prime_sd": round(prm_sd, 2),
+                "run_series": [
+                    {
+                        **r,
+                        "jank_pct": round(r["jank_pct"], 2),
+                        "silver_pct": round(r["silver_pct"], 2),
+                        "gold_pct": round(r["gold_pct"], 2),
+                        "prime_pct": round(r["prime_pct"], 2),
+                    }
+                    for r in fcp_runs
+                ],
+            }
+    return {
+        "mode": "pipeline",
+        "root": _rel_path(root),
+        "platform": freeze.get("platform"),
+        "cpus": freeze.get("cpus"),
+        "topology": freeze.get("topology"),
+        "bg_workers": freeze.get("bg_workers"),
+        "iters_per_us": freeze.get("iters_per_us"),
+        "rates": rates_out,
+    }
 
 
 def _extract_schbench_p99(sb: dict) -> float | None:
@@ -373,23 +533,39 @@ def summarize_overhead_dir(root: Path) -> dict[str, object]:
 
 def analyze_one(root: Path) -> dict[str, object]:
     freeze = json.loads((root / "FREEZE.json").read_text(encoding="utf-8")) if (root / "FREEZE.json").is_file() else {}
-    mode = freeze.get("mode", "")
-    if mode == "micro" or any("vcpu_" in p.name for p in root.iterdir() if p.is_dir()):
+    mode = str(freeze.get("mode", ""))
+    is_micro = mode == "micro" or any("vcpu_" in p.name for p in root.iterdir() if p.is_dir())
+    has_rates = any(p.is_dir() and re.fullmatch(r"\d+hz", p.name) is not None for p in root.iterdir())
+
+    if is_micro:
+        for cell_dir in sorted(p for p in root.iterdir() if p.is_dir() and "vcpu_" in p.name):
+            verify_manifest_consistency(cell_dir)
         res = summarize_micro(root)
-    elif mode == "overhead" or list(root.glob("*/*/run-*/bpf_overhead.json")):
-        res = {"mode": "overhead", "topology": freeze.get("topology"), "overhead": summarize_overhead_dir(root)}
     else:
-        res = {
-            "mode": mode or "macro",
-            "platform": freeze.get("platform"),
-            "cpus": freeze.get("cpus"),
-            "topology": freeze.get("topology"),
-            "bg_workers": freeze.get("bg_workers"),
-        }
-        if (root / "jankbench").is_dir():
-            res["jankbench"] = summarize_jankbench_dir(root / "jankbench")
-        if (root / "uibench").is_dir():
-            res["uibench"] = summarize_uibench_dir(root / "uibench")
+        verify_manifest_consistency(root, freeze)
+        if mode == "pipeline" or has_rates:
+            res = summarize_pipeline(root, freeze)
+        elif mode == "overhead" or list(root.glob("*/*/run-*/bpf_overhead.json")):
+            res = {
+                "mode": "overhead",
+                "platform": freeze.get("platform"),
+                "cpus": freeze.get("cpus"),
+                "topology": freeze.get("topology"),
+                "bg_workers": freeze.get("bg_workers"),
+                "overhead": summarize_overhead_dir(root),
+            }
+        else:
+            res = {
+                "mode": mode or "macro",
+                "platform": freeze.get("platform"),
+                "cpus": freeze.get("cpus"),
+                "topology": freeze.get("topology"),
+                "bg_workers": freeze.get("bg_workers"),
+            }
+            if (root / "jankbench").is_dir():
+                res["jankbench"] = summarize_jankbench_dir(root / "jankbench")
+            if (root / "uibench").is_dir():
+                res["uibench"] = summarize_uibench_dir(root / "uibench")
     out_file = root / "campaign_summary.json"
     out_file.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {out_file}")
