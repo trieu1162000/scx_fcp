@@ -129,8 +129,7 @@ def read_run(run_dir: Path) -> dict:
         return row
 
     stats = describe(durations)
-    budget_ms = float(os.environ.get("JANK_BUDGET_MS", "16.6667"))
-    jank = sum(1 for d in durations if d > budget_ms)
+    jank = sum(1 for r in usable if int(r["jank_frame"] or 0) > 0)
     row.update(stats)
     row["jank_frames"] = jank
     row["jank_pct"] = 100.0 * jank / len(usable)

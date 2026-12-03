@@ -9,8 +9,8 @@
 # Optional:
 #   KERNEL         optional override kernel path
 #   INITRAMFS      optional override initramfs path
-#   CPUS           4, 8, 16, or 32 (default 16)
-#   MEMORY_MB      guest RAM in MiB (default: 4096/6144/6144/8192 by CPUS)
+#   CPUS           2..128 (default 16)
+#   MEMORY_MB      guest RAM in MiB (default: 4096 for <=4, 6144 for <=16, 8192 for >16)
 #   SERIAL         adb serial (default 127.0.0.1:6520)
 #   PROXY_EXEC     kernel cmdline sched_proxy_exec=0|1 (default 0; set 1 for EEVDF w/ ProxyExec)
 #   TOPO           host vCPU capacity shaping:
@@ -50,13 +50,17 @@ for f in boot.img super.img; do
 done
 
 CPUS=${CPUS:-16}
-case "$CPUS" in
-  4)  DEFAULT_MEMORY=4096 ;;
-  8)  DEFAULT_MEMORY=6144 ;;
-  16) DEFAULT_MEMORY=6144 ;;
-  32) DEFAULT_MEMORY=8192 ;;
-  *) echo "CPUS must be 4, 8, 16, or 32 (got $CPUS)" >&2; exit 2 ;;
-esac
+if ! [[ "$CPUS" =~ ^[0-9]+$ ]] || [ "$CPUS" -lt 2 ] || [ "$CPUS" -gt 128 ]; then
+  echo "CPUS must be an integer in 2..128 (got $CPUS)" >&2
+  exit 2
+fi
+if [ "$CPUS" -le 4 ]; then
+  DEFAULT_MEMORY=4096
+elif [ "$CPUS" -le 16 ]; then
+  DEFAULT_MEMORY=6144
+else
+  DEFAULT_MEMORY=8192
+fi
 MEMORY_MB=${MEMORY_MB:-$DEFAULT_MEMORY}
 DL_RUNTIME_NS=${DL_RUNTIME_NS:-892000}
 DL_PERIOD_NS=${DL_PERIOD_NS:-2000000}
