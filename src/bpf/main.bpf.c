@@ -29,6 +29,9 @@ const volatile u8 is_big_core[MAX_CPUS];
 const volatile u8 big_cpu_ring[MAX_CPUS];
 const volatile u8 little_cpu_ring[MAX_CPUS];
 const volatile u8 has_little_cores = 1;
+const volatile u64 max_cpu_cap = FCP_CAP_SCALE;
+const volatile u32 nr_big_cpus = 4;
+const volatile u8 big_cpu_ids[MAX_CPUS];
 
 volatile u64 vtime_now;
 
@@ -165,6 +168,28 @@ static __always_inline u64 get_cpu_capacity(s32 cpu)
 		return FCP_CAP_SCALE;
 	p = MEMBER_VPTR(cpu_capacity, [cpu]);
 	return (p && *p > 0) ? *p : FCP_CAP_SCALE;
+}
+
+static __always_inline bool task_allows_any_big_cpu(const struct task_struct *p)
+{
+	s32 tcpu;
+
+	if (!has_little_cores)
+		return true;
+	tcpu = scx_bpf_task_cpu(p);
+	if (tcpu >= 0 && tcpu < MAX_CPUS && cpu_is_big(tcpu) &&
+	    bpf_cpumask_test_cpu(tcpu, p->cpus_ptr))
+		return true;
+	#pragma unroll
+	for (u32 i = 0; i < 16; i++) {
+		if (i >= nr_big_cpus)
+			break;
+		s32 bcpu = (s32)big_cpu_ids[i];
+		if (bcpu >= 0 && bcpu < MAX_CPUS &&
+		    bpf_cpumask_test_cpu(bcpu, p->cpus_ptr))
+			return true;
+	}
+	return false;
 }
 
 static __always_inline struct fcp_cpu_ctx *lookup_cpu_ctx(s32 cpu)
@@ -810,7 +835,8 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	    bpf_cpumask_test_cpu(prev_cpu, idle_cpumask)) {
 		bool prev_is_big = cpu_is_big(prev_cpu);
 
-		if ((want_big && prev_is_big) ||
+		if ((want_big && prev_is_big &&
+		     get_cpu_capacity(prev_cpu) >= max_cpu_cap) ||
 		    (tier == FCP_TIER_INTERACTIVE && (prev_is_big || !has_little_cores)) ||
 		    (tier == FCP_TIER_BACKGROUND && (!prev_is_big || !has_little_cores))) {
 			if (!claim_idle) {
@@ -830,7 +856,9 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	if (home_cpu >= 0 && home_cpu < MAX_CPUS &&
 	    bpf_cpumask_test_cpu(home_cpu, p->cpus_ptr) &&
 	    bpf_cpumask_test_cpu(home_cpu, idle_cpumask) &&
-	    (!want_big || cpu_is_big(home_cpu))) {
+	    (!want_big ||
+	     (cpu_is_big(home_cpu) &&
+	      get_cpu_capacity(home_cpu) >= max_cpu_cap))) {
 		if (!claim_idle) {
 			scx_bpf_put_cpumask(idle_cpumask);
 			*direct_idle = true;
@@ -847,14 +875,16 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 	 * 3. Bounded scan. Crucial path tasks take a big idle core first, then
 	 * a big preemption target. No thermal or utilization term is used.
 	 */
+	u32 start = (u32)p->pid + (u32)(now >> 12);
+
 	#pragma unroll
 	for (s32 i = 0; i < 32; i++) {
 		if (nr_cpu_ids <= 32 && (u32)i >= nr_cpu_ids)
 			break;
-		if (nr_cpu_ids <= 12) {
-			cpu = i;
+		if (nr_cpu_ids > 0 && nr_cpu_ids <= 32) {
+			cpu = (s32)((start + (u32)i) % nr_cpu_ids);
 		} else {
-			u32 idx = ((u32)p->pid + (u32)(now >> 12) + (u32)i) & (MAX_CPUS - 1);
+			u32 idx = (start + (u32)i) & (MAX_CPUS - 1);
 
 			if (want_big || tier == FCP_TIER_INTERACTIVE)
 				cpu = (s32)big_cpu_ring[idx];
@@ -878,7 +908,7 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 				score += 150;
 			if (big) {
 				if (want_big)
-					score += 200;
+					score += 200 + cap;
 				if (score > best_big_idle_score) {
 					best_big_idle_score = score;
 					best_big_idle_cpu = cpu;
@@ -924,7 +954,7 @@ static __always_inline s32 pick_target_cpu(struct task_struct *p,
 			*preempt_cpu = best_preempt_cpu;
 			return best_preempt_cpu;
 		}
-		if (home_cpu >= 0)
+		if (home_cpu >= 0 && cpu_is_big(home_cpu))
 			return home_cpu;
 		if (best_little_idle_cpu >= 0) {
 			if (!claim_idle) {
@@ -1055,6 +1085,31 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 	 */
 
 	tier = classify_task_tier(p, tctx, now);
+
+	if (tier != FCP_TIER_BACKGROUND && !task_allows_any_big_cpu(p)) {
+		u64 slice = (tier == FCP_TIER_CRITICAL) ?
+			    slice_crit_ns : slice_intr_ns;
+		u64 vtime = fcp_get_dsq_vtime(p, tctx);
+
+		if (time_before(vtime, vtime_now))
+			vtime = vtime_now;
+		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice,
+					 vtime, enq_flags);
+		stat_bg_dispatches++;
+		if (enq_flags & SCX_ENQ_WAKEUP) {
+			s32 tcpu = scx_bpf_task_cpu(p);
+
+			if (tcpu >= 0 && tcpu < MAX_CPUS) {
+				const struct cpumask *idle_cpumask = scx_bpf_get_idle_cpumask();
+				bool is_idle = bpf_cpumask_test_cpu(tcpu, idle_cpumask);
+
+				scx_bpf_put_cpumask(idle_cpumask);
+				if (is_idle)
+					scx_bpf_kick_cpu(tcpu, SCX_KICK_IDLE);
+			}
+		}
+		return;
+	}
 
 	if (tier == FCP_TIER_CRITICAL) {
 		u64 dl = fcp_token_active(tctx, now) ? compute_fcp_deadline(tctx, now) : now;
@@ -1205,21 +1260,9 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 			return;
 		}
 	} else {
-		if (!has_little_cores &&
-		    scx_bpf_dsq_move_to_local(FCP_DSQ_INTERACTIVE, 0)) {
-			if (cctx)
-				cctx->consec_crit_dispatches++;
-			return;
-		}
 		if (scx_bpf_dsq_move_to_local(FCP_DSQ_BACKGROUND, 0)) {
 			if (cctx)
 				cctx->consec_crit_dispatches = 0;
-			return;
-		}
-		if (!has_little_cores &&
-		    scx_bpf_dsq_move_to_local(FCP_DSQ_CRITICAL, 0)) {
-			if (cctx)
-				cctx->consec_crit_dispatches++;
 			return;
 		}
 	}
