@@ -767,6 +767,16 @@ static __always_inline void fcp_set_dsq_vtime(struct task_struct *p,
 		scx_bpf_task_set_dsq_vtime___new(p, vtime);
 }
 
+static __always_inline void fcp_set_task_slice(struct task_struct *p, u64 slice)
+{
+#ifdef SCX_FCP_ANDROID_61
+	if (bpf_ksym_exists(scx_bpf_task_set_slice___new))
+		scx_bpf_task_set_slice___new(p, slice);
+#else
+	scx_bpf_task_set_slice(p, slice);
+#endif
+}
+
 /*
  * Stratified tiers are unchanged. Thermal debt, DT-BWU and capacity probing
  * are not consulted on the focus decision path.
@@ -1267,7 +1277,7 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 			else if (cctx->curr_tier == FCP_TIER_INTERACTIVE)
 				refill = slice_intr_ns;
 		}
-		scx_bpf_task_set_slice(prev, refill);
+		fcp_set_task_slice(prev, refill);
 		return;
 	}
 	if (cctx)

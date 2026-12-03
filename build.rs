@@ -8,6 +8,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=SCX_FCP_BUILD");
     println!("cargo:rerun-if-env-changed=SCX_FCP_NO_TOKEN");
     println!("cargo:rerun-if-env-changed=SCX_FCP_NO_FANOUT_CAP");
+    println!("cargo:rerun-if-env-changed=SCX_FCP_ANDROID_61");
+    let k61_tree = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(|d| std::path::PathBuf::from(d).join("../../k6.1").is_dir())
+        .unwrap_or(false);
+    if k61_tree || std::env::var_os("SCX_FCP_ANDROID_61").is_some() {
+        bpf_cflags.push_str(" -DSCX_FCP_ANDROID_61");
+    }
     match profile.as_str() {
         "zero-hint" => bpf_cflags.push_str(" -DSCX_FCP_ZERO_HINT -DSCX_FCP_ZH_OPS"),
         "named" => bpf_cflags.push_str(" -DSCX_FCP_NAMED"),
