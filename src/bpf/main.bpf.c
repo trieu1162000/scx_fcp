@@ -187,12 +187,7 @@ static __always_inline struct fcp_task_ctx *create_task_ctx(struct task_struct *
 				    BPF_LOCAL_STORAGE_GET_F_CREATE);
 }
 
-#ifdef SCX_FCP_ZERO_HINT
-#define match_frame_comm(c) false
-#define is_render_pool_comm(c) false
-#define is_angle_worker_comm(c) false
-#define is_bg_worker_comm(c) false
-#else
+#ifndef SCX_FCP_ZERO_HINT
 /*
  * Optional OS display-service hints (--os-hints / named profile only).
  * Compiled out in default scx_fcp (Ours) and zero-hint builds.
@@ -237,38 +232,6 @@ static __always_inline bool match_frame_comm(const char *c)
 	    c[4] == 'o' && c[5] == 's')
 		return true;
 
-	return false;
-}
-
-static __always_inline bool is_render_pool_comm(const char *c)
-{
-	/* SwiftShader marl worker "Thread<00>..Thread<15>" */
-	if (c[0] == 'T' && c[1] == 'h' && c[2] == 'r' && c[3] == 'e' &&
-	    c[4] == 'a' && c[5] == 'd' && c[6] == '<')
-		return true;
-	return false;
-}
-
-static __always_inline bool is_angle_worker_comm(const char *c)
-{
-	/* ANGLE async worker "ANGLE-Worker" / "ANGLE-GC" */
-	if (c[0] == 'A' && c[1] == 'N' && c[2] == 'G' && c[3] == 'L' &&
-	    c[4] == 'E' && c[5] == '-')
-		return true;
-	return false;
-}
-
-static __always_inline bool is_bg_worker_comm(const char *c)
-{
-	/* Explicitly exclude background / GC / batch worker threads */
-	if (c[0] == 'f' && c[1] == 'c' && c[2] == 'p' && c[3] == '_' &&
-	    c[4] == 'b' && c[5] == 'a' && c[6] == 'c' && c[7] == 'k')
-		return true;
-	if (c[0] == 'J' && c[1] == 'i' && c[2] == 't' && c[3] == ' ')
-		return true;
-	if (c[0] == 'H' && c[1] == 'e' && c[2] == 'a' && c[3] == 'p' &&
-	    c[4] == 'T' && c[5] == 'a' && c[6] == 's' && c[7] == 'k')
-		return true;
 	return false;
 }
 #endif
@@ -490,7 +453,7 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 
 	/*
 	 * DAG source invariant: a thread woken by a non-leader peer in the
-	 * same process (e.g. RenderThread waking Thread<00..15> pool workers)
+	 * same process (e.g. RenderThread waking parallel render pool workers)
 	 * is an internal node (d >= 1), not a root (d = 0).
 	 */
 	waker = (struct task_struct *)bpf_get_current_task_btf();
@@ -568,12 +531,6 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 
 	if (!waker || waker->pid == p->pid || (waker->flags & PF_KTHREAD))
 		return;
-
-#if !defined(SCX_FCP_ZERO_HINT) && !defined(SCX_FCP_NO_FANOUT_CAP)
-	if (is_render_pool_comm(p->comm) || is_angle_worker_comm(p->comm) ||
-	    is_bg_worker_comm(p->comm))
-		return;
-#endif
 
 	sync_wake = (wake_flags & SCX_WAKE_SYNC) != 0;
 	same_tgid = (waker->tgid == p->tgid);
@@ -789,13 +746,6 @@ static __always_inline u32 classify_task_tier(struct task_struct *p,
 		return FCP_TIER_CRITICAL;
 	if (tctx->consec_short_yields >= 8)
 		return FCP_TIER_BACKGROUND;
-
-#ifndef SCX_FCP_ZERO_HINT
-	if (is_render_pool_comm(p->comm) || is_angle_worker_comm(p->comm))
-		return FCP_TIER_INTERACTIVE;
-	if (is_bg_worker_comm(p->comm))
-		return FCP_TIER_BACKGROUND;
-#endif
 
 	if (fcp_task_weight(p) > 100 &&
 	    tctx->avg_runtime_ns < 2500ULL * NSEC_PER_USEC)

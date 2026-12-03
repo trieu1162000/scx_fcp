@@ -57,7 +57,7 @@ struct Opts {
     #[clap(long, default_value_t = false)]
     force_split: bool,
 
-    /// Comma-separated list of thread IDs to register as explicit frame roots. Disabled in the zero-hint build.
+    /// Comma-separated list of thread IDs to register as explicit frame roots (named/oracle builds only).
     #[clap(long, default_value = "")]
     frame_pids: String,
 
@@ -136,10 +136,14 @@ fn detect_cpu_capacities(nr_cpus: usize, big_cpus_arg: &str, force_split: bool) 
 fn main() -> Result<()> {
     let opts = Opts::parse();
 
-    if option_env!("SCX_FCP_BUILD_PROFILE") == Some("zero-hint")
+    let build_profile = option_env!("SCX_FCP_BUILD_PROFILE");
+    if !matches!(build_profile, Some("named") | Some("oracle"))
         && !opts.frame_pids.trim().is_empty()
     {
-        bail!("--frame-pids is disabled in the zero-hint build");
+        bail!(
+            "--frame-pids is only supported in the named/oracle build profiles (current: {})",
+            build_profile.unwrap_or("default")
+        );
     }
 
     simplelog::TermLogger::init(
