@@ -54,7 +54,7 @@ case "$POLICY" in
     eevdf) ;;
     scx_fcp) BIN=scx_fcp; OPS=fcp ;;
     scx_fcp_named) BIN=scx_fcp_named; OPS=fcp_nh ;;
-    scx_fcp_behavioral|scx_fcp_v_a_depth3_tgid1ms)
+    scx_fcp_behavioral|scx_fcp_zh)
         BIN=scx_fcp_behavioral; OPS=fcp_zh ;;
     scx_lavd) BIN=scx_lavd; OPS=lavd ;;
     scx_p2dq|scx_p2dq_pelt_off)
