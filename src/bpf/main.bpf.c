@@ -21,7 +21,7 @@ const volatile u32 starvation_period = 128;            /* Rescue 1 bg task per N
 const volatile bool preempt_on_crit_wakeup = true;
 
 /* LTPO bounds for the adaptive frame budget derived from period_ewma_ns. */
-#define FCP_FRAME_BUDGET_MIN_NS	8333333ULL	/* 120 Hz */
+#define FCP_FRAME_BUDGET_MIN_NS	5555555ULL	/* 180 Hz (supports 90/120/144/165 Hz) */
 #define FCP_FRAME_BUDGET_MAX_NS	16666667ULL	/* 60 Hz */
 
 const volatile u64 cpu_capacity[MAX_CPUS];
@@ -471,7 +471,7 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 
 /*
  * Effective frame budget for this task. The root's measured wake period
- * tracks the display refresh rate (LTPO 60/90/120 Hz). Clamp it to the
+ * tracks the display refresh rate (LTPO 60-180 Hz). Clamp it to the
  * supported range so a missed frame or an idle pause cannot stretch the
  * token lifetime indefinitely. Fall back to the CLI budget before the first
  * measured period.
@@ -480,13 +480,15 @@ static __always_inline u64 fcp_effective_frame_budget_ns(
 		const struct fcp_task_ctx *tctx)
 {
 	u64 period = tctx->period_ewma_ns;
+	u64 max_ns = frame_budget_ns > FCP_FRAME_BUDGET_MAX_NS ?
+		     frame_budget_ns : FCP_FRAME_BUDGET_MAX_NS;
 
 	if (!period)
 		return frame_budget_ns;
 	if (period < FCP_FRAME_BUDGET_MIN_NS)
 		return FCP_FRAME_BUDGET_MIN_NS;
-	if (period > FCP_FRAME_BUDGET_MAX_NS)
-		return FCP_FRAME_BUDGET_MAX_NS;
+	if (period > max_ns)
+		return max_ns;
 	return period;
 }
 
@@ -743,6 +745,9 @@ static __always_inline u32 classify_task_tier(struct task_struct *p,
 					      u64 now)
 {
 	if (fcp_token_active(tctx, now))
+		return FCP_TIER_CRITICAL;
+	if ((p->flags & PF_KTHREAD) && p->prio < 110 &&
+	    tctx->avg_runtime_ns < 4000ULL * NSEC_PER_USEC)
 		return FCP_TIER_CRITICAL;
 	if (tctx->consec_short_yields >= 8)
 		return FCP_TIER_BACKGROUND;
@@ -1052,7 +1057,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 	tier = classify_task_tier(p, tctx, now);
 
 	if (tier == FCP_TIER_CRITICAL) {
-		u64 dl = compute_fcp_deadline(tctx, now);
+		u64 dl = fcp_token_active(tctx, now) ? compute_fcp_deadline(tctx, now) : now;
 		s32 target_cpu = scx_bpf_task_cpu(p);
 
 		if (!(enq_flags & SCX_ENQ_WAKEUP))
