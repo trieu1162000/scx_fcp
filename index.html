@@ -11,7 +11,6 @@
     <title>scx_fcp: Bounded Frame-Context Token Propagation for Heterogeneous Android UI Pipelines in sched_ext</title>
 
     <link href="https://fonts.googleapis.com/css?family=Google+Sans|Noto+Sans|Castoro" rel="stylesheet">
-
     <link rel="stylesheet" href="./static/css/bulma.min.css">
     <link rel="stylesheet" href="./static/css/bulma-carousel.min.css">
     <link rel="stylesheet" href="./static/css/bulma-slider.min.css">
@@ -36,47 +35,35 @@
                                 <a href="https://github.com/trieu1162000" target="_blank">Nhat-Trieu Huynh-Pham</a><sup>1*</sup>
                             </span>
                         </div>
-
                         <br>
-
                         <div class="is-size-5 publication-authors">
                             <span class="author-block"><sup>1</sup>LG Electronics</span>
                         </div>
-
                         <br>
-
                         <div class="is-size-5 thanks">
                             <span class="author-block">Corresponding author:</span>
-                            <span class="author-block"><a
-                                    href="mailto:trieu.huynh@lge.com">trieu.huynh@lge.com</a></span>
+                            <span class="author-block"><a href="mailto:trieu.huynh@lge.com">trieu.huynh@lge.com</a></span>
                         </div>
-
                         <div class="column has-text-centered">
                             <div class="publication-links">
                                 <span class="link-block">
-                                    <a href="https://github.com/trieu1162000/scx_fcp/blob/main/paper/main.pdf"
-                                        target="_blank" class="external-link button is-normal is-rounded is-dark">
-                                        <span class="icon">
-                                            <i class="ai ai-arxiv"></i>
-                                        </span>
+                                    <a href="assets/scx_fcp_paper.pdf" target="_blank"
+                                        class="external-link button is-normal is-rounded is-dark">
+                                        <span class="icon"><i class="ai ai-arxiv"></i></span>
                                         <span>Paper</span>
                                     </a>
                                 </span>
                                 <span class="link-block">
                                     <a href="https://github.com/trieu1162000/scx_fcp" target="_blank"
                                         class="external-link button is-normal is-rounded is-dark">
-                                        <span class="icon">
-                                            <i class="fab fa-github"></i>
-                                        </span>
+                                        <span class="icon"><i class="fab fa-github"></i></span>
                                         <span>Code</span>
                                     </a>
                                 </span>
                                 <span class="link-block">
                                     <a href="https://github.com/trieu1162000/scx_fcp_docs" target="_blank"
                                         class="external-link button is-normal is-rounded is-dark">
-                                        <span class="icon">
-                                            <i class="fas fa-book"></i>
-                                        </span>
+                                        <span class="icon"><i class="fas fa-book"></i></span>
                                         <span>Artifact</span>
                                     </a>
                                 </span>
@@ -91,13 +78,13 @@
     <section class="hero teaser">
         <div class="container is-max-desktop">
             <div class="content has-text-centered">
-                <img src="assets/figures/problem.svg" alt="Cross-process frame chain vs per-task scheduler state"
-                    width="95%" />
+                <img src="assets/figures/problem.png?v=20261204" alt="Cross-process frame chain vs per-task scheduler state"
+                    width="100%" />
                 <p class="is-size-6">
-                    Above the user/kernel boundary, producing an Android display frame requires a sequential
-                    cross-process chain (UIThread &rarr; RenderThread &rarr; Binder &rarr; SurfaceFlinger). Below the
-                    boundary, per-task schedulers evaluate each wakeup in isolation without a shared frame identifier,
-                    dependency chain, or deadline.
+                    A display frame is a cross-process DAG (<b>UIThread</b> &rarr; <b>RenderThread</b> &rarr;
+                    <b>Binder</b> &rarr; <b>SurfaceFlinger</b> &rarr; <b>HWC</b>). The kernel sees only isolated
+                    <code>task_struct</code> wakeups, so short downstream stages look like low-utilization tasks and
+                    are stranded on <b>LITTLE</b> cores under background load.
                 </p>
             </div>
         </div>
@@ -110,35 +97,29 @@
                     <h2 class="title is-3">Abstract</h2>
                     <div class="content has-text-justified">
                         <p>
-                            Android display frames execute as distributed producer&ndash;consumer chains across
-                            application and system processes (Input &rarr; UIThread &rarr; RenderThread &rarr; Binder
-                            &rarr; SurfaceFlinger &rarr; hwcomposer), separated by inter-frame VSYNC sleeps and
-                            synchronous handoffs. Stock Linux schedulers (<b>EEVDF</b> and <b>EEVDF w/ ProxyExec</b>)
-                            and general-purpose sched_ext policies (<b>scx_p2dq</b>, <b>scx_lavd</b>) evaluate each task
-                            wakeup independently. Because downstream frame helpers execute only briefly per frame and
-                            communicate across user-space futex and Binder waitqueues rather than in-kernel mutex
-                            chains, per-task schedulers lose the shared frame deadline and frequently place critical
-                            pipeline stages onto low-capacity LITTLE cores or behind compute-bound background workers.
+                            Rendering a display frame on modern Android devices is a distributed
+                            producer&ndash;consumer chain spanning application and system processes. Because its
+                            stages synchronize over user-space futexes and Binder waitqueues while sleeping between
+                            VSYNC intervals, general-purpose schedulers (<b>CFS</b>, <b>EEVDF</b>, <b>Proxy
+                            Execution</b>, and existing <b>sched_ext</b> policies) evaluate each wakeup in isolation.
+                            Short-burst downstream helpers therefore appear as low-utilization tasks under PELT and
+                            are stranded on <b>LITTLE</b> cores, while latency-boosting policies inflate runqueues
+                            when rendering threads fan out to worker pools.
                         </p>
                         <p>
-                            We introduce <b>scx_fcp</b>, a loadable Linux sched_ext scheduler built around <b>bounded
-                                frame-context token propagation</b>. Working entirely within eBPF without kernel or
-                            framework patches, <b>scx_fcp</b> infers frame entry roots (<i>d</i> = 0) from
-                            quasi-periodic VSYNC wakeup behavior under a directed-acyclic-graph (DAG) source invariant,
-                            mints an epoch-stamped token bounded to the frame budget, and propagates that token across
-                            synchronous (SCX_WAKE_SYNC) and sequential same-thread-group handoffs (<i>d</i> &le; 5). To
-                            prevent priority inflation under parallel thread-pool fan-out, <b>scx_fcp</b> enforces a
-                            per-burst sequential handoff cap (<i>n</i><sub>woke</sub> &le; 1), cross-epoch token
-                            renewal, and service-budget revocation, dispatching active token holders through a
-                            slack-ordered critical queue onto high-capacity cores. Across 4&ndash;32 vCPU asymmetric
-                            (446 : 1024) and symmetric (1024 : 1024) Android Cuttlefish instances and a physical 8-core
-                            tri-cluster Qualcomm Snapdragon SA8155P SoC (444 : 902 : 1024, Android 14, Linux 6.1.145),
-                            <b>scx_fcp</b> sustains 97.1%&ndash;99.9% high-capacity stage residency, reduces aggregate
-                            AOSP <b>JankBench</b> mean frame latency by 44.3% on Cuttlefish (4.23 ms vs. 7.59 ms) and
-                            75.8% on physical SA8155P hardware (3.56 ms vs. 14.73 ms under <b>EEVDF</b>, and 0.09% vs.
-                            56.59% frames &ge; 12 ms), and cuts <b>UiBenchJankTests</b> weighted <i>p</i><sub>99</sub>
-                            latency by 48.3%&ndash;52.5% on SA8155P while reducing eBPF CPU time by 27.8%&ndash;47.4%
-                            compared to <b>scx_lavd</b>.
+                            We present <b>scx_fcp</b>, a loadable Linux <b>sched_ext</b> scheduler that recovers
+                            end-to-end frame criticality inside the kernel without modifying Android user space or
+                            patching the in-tree scheduler. It identifies frame roots from quasi-periodic VSYNC
+                            wakeups, mints a frame-budget-bounded token, and propagates it across synchronous IPC and
+                            fan-out-capped sequential handoffs. Active token holders are dispatched in stage-slack
+                            order onto high-capacity cores without per-CPU local-queue inversion. Across 4&ndash;32
+                            vCPU Cuttlefish and a physical 8-core SA8155P SoC, <b>scx_fcp</b> sustains <b>100.0%</b>
+                            sampled high-capacity residency (vs. <b>0.5%</b> under <b>EEVDF</b>), cuts 32-vCPU
+                            asymmetric 90&nbsp;Hz tail latency from <b>18.74 ms</b> to <b>9.05 ms</b>, reduces
+                            <b>JankBench</b> mean frame duration by <b>24.0%</b> on Cuttlefish and <b>22.9%</b>
+                            (<i>p</i><sub>50</sub> speedup <b>4.20&times;</b>) on SA8155P, and lowers physical
+                            <b>UiBench</b> weighted <i>p</i><sub>99</sub> from <b>24.58 ms</b> to <b>12.08 ms</b>
+                            (jank <b>0.47%</b> &rarr; <b>0.04%</b>) with low eBPF callback overhead.
                         </p>
                     </div>
                 </div>
@@ -153,313 +134,148 @@
                     <h2 class="title is-3">Method Overview</h2>
                     <div class="content has-text-justified">
                         <p>
-                            We propose <b>scx_fcp</b>, a frame-critical-path scheduler that bridges the semantic gap
-                            between cross-process UI rendering pipelines and per-task kernel dispatch. As illustrated in
-                            the architecture diagram below, <b>scx_fcp</b> executes all admission, inheritance, and
-                            placement decisions inside a single wakeup callback (ops.select_cpu) and three stratified
-                            dispatch queues:
+                            <b>scx_fcp</b> bridges user-space frame causality and per-task kernel dispatch with three
+                            in-kernel stages. All admission, inheritance, and placement decisions execute inside the
+                            <code>sched_ext</code> wakeup path and three stratified dispatch queues.
                         </p>
                     </div>
-                    <img id="model" width="100%" src="assets/figures/mechanism.svg"
+                    <img id="model" width="100%" src="assets/figures/mechanism.svg?v=20261204"
                         alt="Architecture of scx_fcp bounded frame-context token propagation">
-
-                    <br>
-                    <br>
+                    <p class="is-size-7 has-text-centered">
+                        <b>scx_fcp</b> architecture: behavioral root admission, bounded causal token inheritance, and
+                        inversion-free slack-ordered dispatch.
+                    </p>
 
                     <div class="content has-text-justified">
                         <ul>
-                            <li><strong>DAG-Source Behavioral Frame-Root Inference</strong>: Admits frame roots
-                                (<i>d</i> = 0) from quasi-periodic VSYNC sleep-wake-handoff intervals ([3.5 ms, 85 ms]),
-                                filtering out sub-frame synchronization blocks (&lt; 3.5 ms), retaining root state
-                                across inter-gesture pauses (&gt; 85 ms), and enforcing a DAG Source Invariant so
-                                internal worker-pool threads woken by non-leader peers never self-promote.</li>
-                            <li><strong>Fan-Out-Capped Causal Token Propagation</strong>: Propagates active tokens
-                                <i>T</i> = (<i>e</i>, <i>s</i>, <i>t</i><sub>exp</sub>, <i>d</i>) across SCX_WAKE_SYNC
-                                and tight same-TGID handoffs (&le; 3.5 ms run window) up to depth <i>d</i> &le; 5 while
-                                capping same-TGID fan-out to at most one wakee per block (<i>n</i><sub>woke</sub> &le;
-                                1), keeping parallel software-shader pools (Thread&lt;00..15&gt;) in Tier 1 rather than
-                                flooding the critical queue.</li>
-                            <li><strong>Slack-Ordered Heterogeneous Dispatch</strong>: Orders active token holders in
-                                FCP_DSQ_CRITICAL by remaining stage slack <i>D</i>(<i>t</i>) = <i>t</i> + &gamma;
-                                <i>B</i><sub>rem</sub>(<i>t</i>) / (1 + <i>d</i>) and routes them to high-capacity cores
-                                (normalized Linux scheduler capacity 902&ndash;1024 on Cortex-A76/A78 big/Prime cores
-                                vs. 444&ndash;446 on Cortex-A55 LITTLE/Silver cores).</li>
+                            <li><strong>DAG-Source Behavioral Frame-Root Admission.</strong> A root (<i>d</i> = 0) is
+                                recognized from quasi-periodic VSYNC wakeups in [3.5&nbsp;ms,&nbsp;85&nbsp;ms]. The
+                                DAG Source Invariant rejects internal worker pools woken by intra-process non-leader
+                                peers; sub-frame blocks preserve the period anchor; inter-gesture pauses retain root
+                                state; compute-bound spinners are demoted with a 50&nbsp;ms cooldown.</li>
+                            <li><strong>Bounded Causal Token Inheritance.</strong> A root mints
+                                <i>T</i> = (<i>e</i>, <i>t</i><sub>0</sub>, <i>t</i><sub>exp</sub>, <i>d</i>) bounded
+                                by the frame budget. The token follows <code>SCX_WAKE_SYNC</code> IPC edges and at most
+                                one sequential same-TGID handoff per burst, up to <i>d</i> &le; 5. Parallel shader
+                                pools beyond the first wakee stay in Tier&nbsp;1; inherited service is revoked at
+                                4.0&nbsp;ms or on sub-50&nbsp;&micro;s spin-yields.</li>
+                            <li><strong>Slack-Ordered Heterogeneous Dispatch.</strong> Active token holders enter
+                                <code>DSQ_CRIT</code> ordered by
+                                <i>D</i>(<i>t</i>) = <i>t</i> + &gamma;(<i>B</i><sub>rem</sub>) &middot;
+                                <i>B</i><sub>rem</sub>(<i>t</i>)/(1 + <i>d</i>). Big/Prime cores drain critical,
+                                interactive, then background queues; lower tiers never enter per-CPU local FIFO
+                                queues on high-capacity cores, eliminating <code>SCX_DSQ_LOCAL</code> inversion.</li>
                         </ul>
+                    </div>
+
+                    <div class="content has-text-centered">
+                        <p class="is-size-7">
+                            <b>Defaults:</b> <i>B</i><sub>frame</sub> = 16.67&nbsp;ms &nbsp;&middot;&nbsp;
+                            <i>D</i><sub>max</sub> = 5 &nbsp;&middot;&nbsp;
+                            <i>N</i><sub>fanout</sub> = 1 &nbsp;&middot;&nbsp;
+                            <i>B</i><sub>srv</sub> = 4.0&nbsp;ms &nbsp;&middot;&nbsp;
+                            <i>s</i><sub>crit</sub>/<i>s</i><sub>intr</sub>/<i>s</i><sub>bg</sub> = 2/3/0.5&nbsp;ms
+                        </p>
+                    </div>
+
+                    <div class="content has-text-justified">
+                        <p>
+                            <b>Implementation.</b> About 1,500 lines of eBPF C and Rust, attached through
+                            <code>BPF_STRUCT_OPS</code>. Each thread keeps a 120-byte token and periodicity record in
+                            <code>BPF_MAP_TYPE_TASK_STORAGE</code>; the Rust control plane discovers
+                            <code>cpu_capacity</code> topology at attach time, and CO-RE relocations let one binary
+                            run on Android 17 (Linux 6.12 GKI) and Android 14 vendor kernels (Linux 6.1 LTS with
+                            backported <code>sched_ext</code>).
+                        </p>
                     </div>
                 </div>
             </div>
         </div>
     </section>
 
-    <section class="section">
+    <section class="section hero is-light">
         <div class="container is-max-desktop">
             <div class="columns is-centered has-text-centered">
                 <div class="column is-four-fifths">
                     <h2 class="title is-3">Experimental Results</h2>
                     <div class="content has-text-justified">
                         <p>
-                            We evaluate <b>scx_fcp</b> against four baselines—stock <b>EEVDF</b>, <b>EEVDF w/
-                                ProxyExec</b> (CONFIG_SCHED_PROXY_EXEC=y on Linux 6.12.74-android16), <b>scx_p2dq</b>,
-                            and <b>scx_lavd</b>—across the full 8-benchmark AOSP <b>JankBench</b> suite, the 6-benchmark
-                            AOSP <b>UiBenchJankTests</b> suite, 4/8/16/32-vCPU pipeline scaling sweeps (Linux
-                            7.2.0-rc9-mainline), and a physical 8-core tri-cluster ARM64 SoC (Linux 6.1.145).
+                            We evaluate <b>scx_fcp</b> against <b>EEVDF</b>, <b>EEVDF + ProxyExec</b>,
+                            <b>scx_p2dq</b>, and <b>scx_lavd</b> on 4&ndash;32 vCPU Android 17 Cuttlefish (asymmetric
+                            <b>DL</b> 446:1024 and uniform-sysfs symmetric) and on a physical 8-core Qualcomm SA8155P
+                            SoC (444:902:1024, Android 14, Linux 6.1.145). Workloads are a calibrated 90&nbsp;Hz
+                            four-stage pipeline, the 8-test AOSP <b>JankBench</b>, and the 6-test
+                            <b>UiBenchJankTests</b> under <sup>3</sup>&frasl;<sub>4</sub>C background workers.
                         </p>
                     </div>
-                    <img src="assets/figures/main_results.svg" alt="Main Results Summary Table" width="100%">
-                    <br>
-                    <br>
-                    <img src="assets/figures/result.svg" alt="Main Results on AOSP JankBench" width="95%">
+
+                    <div class="table-container">
+                        <table class="table is-bordered is-striped is-narrow is-hoverable is-fullwidth"
+                            style="font-size: 0.82rem;">
+                            <caption class="is-size-7">Headline results. Full six-policy tables are in the paper.</caption>
+                            <thead>
+                                <tr><th>Platform</th><th>Metric</th><th>Baseline</th><th>scx_fcp</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr><td>CF-32 Asym. 90 Hz</td><td><i>p</i><sub>99</sub> latency</td><td>18.74 ms (EEVDF)</td><td><b>9.05 ms</b></td></tr>
+                                <tr><td>CF-32 Asym.</td><td>JankBench mean</td><td>4.636 ms (EEVDF)</td><td><b>3.525 ms</b> (&minus;24.0%)</td></tr>
+                                <tr><td>SA8155P</td><td>JankBench mean / <i>p</i><sub>50</sub></td><td>15.610 / 16.869 ms (CFS)</td><td><b>12.042 / 4.021 ms</b> (4.20&times; <i>p</i><sub>50</sub>)</td></tr>
+                                <tr><td>SA8155P</td><td>UiBench <i>p</i><sub>99</sub> / jank</td><td>24.58 ms / 0.47% (CFS)</td><td><b>12.08 ms / 0.04%</b></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <img src="assets/figures/eval_pipeline.svg?v=20261204" alt="Multi-core scaling across 4, 8, 16, and 32 vCPUs"
+                        width="100%">
                     <p class="is-size-7 has-text-centered">
-                        Aggregate AOSP <b>JankBench</b> frame duration (Mean, <i>p</i><sub>50</sub>,
-                        <i>p</i><sub>95</sub>, <i>p</i><sub>99</sub>) and percentage of frames exceeding 12.0 ms across
-                        all 8 benchmarks (9,586 frames per policy) on 32-vCPU asymmetric (446 : 1024) Cuttlefish.
+                        Multi-core scaling on the 90&nbsp;Hz four-stage pipeline: asymmetric and symmetric per-run
+                        <i>p</i><sub>99</sub>, sampled big-core residency, and asymmetric jank. <b>scx_fcp</b> holds
+                        8.18/8.05/8.01/9.05&nbsp;ms asymmetric <i>p</i><sub>99</sub> with 99.2&ndash;100.0% residency,
+                        while <b>EEVDF</b> collapses from 37.0% to 0.5% residency and reaches 18.74&nbsp;ms.
                     </p>
 
-                    <br>
-                    <br>
-
-                    <div class="content has-text-justified">
-                        <p>
-                            <b>Component Ablation &amp; Role of Thread-Name Seeding.</b> To verify that performance
-                            gains stem from bounded causal token propagation rather than static thread naming, the
-                            ablation below isolates each mechanism of <b>scx_fcp</b>. Keeping thread-name hints enabled
-                            while disabling token propagation (<b>Hints Only (w/o Tok.)</b>) degrades
-                            <i>p</i><sub>99</sub> latency to 33.903 ms (5.5&times; worse than full <b>scx_fcp</b>),
-                            because unnamed downstream Binder and composite helpers stall behind background workers.
-                            Conversely, compiling out all string hints (<b>Behavioral (w/o Hints)</b>) still discovers
-                            frame roots purely from wakeup periodicity and outperforms stock <b>EEVDF</b>.
-                        </p>
-                    </div>
-                    <img src="assets/figures/ablation.svg" alt="Component Ablation of scx_fcp" width="95%">
+                    <img src="assets/figures/eval_physical.svg?v=20261204" alt="Physical SA8155P evaluation" width="100%">
                     <p class="is-size-7 has-text-centered">
-                        Component ablation of <b>scx_fcp</b> across Mean, <i>p</i><sub>95</sub>, and
-                        <i>p</i><sub>99</sub> latency: (1) Hints Only (w/o Token), (2) w/o Fan-Out Cap, (3) Behavioral
-                        (w/o Hints), and (4) <b>scx_fcp</b> (Full).
+                        Physical SA8155P: 60/90/120&nbsp;Hz pipeline <i>p</i><sub>99</sub>, 90&nbsp;Hz tri-cluster
+                        stage residency, and contended AOSP suites. <b>scx_fcp</b> puts 99.8% of 90&nbsp;Hz critical
+                        stages on Gold/Prime cores and cuts pipeline <i>p</i><sub>99</sub> from 14.79&nbsp;ms (CFS)
+                        to 7.51&nbsp;ms.
                     </p>
 
-                    <br>
-                    <br>
-
-                    <div class="content has-text-justified">
-                        <p>
-                            <b>In-Kernel Proxy Execution vs. Bounded Wakeup-Token Propagation.</b> Linux Proxy Execution
-                            resolves priority inversion only when a task blocks on an in-kernel sleeping lock (struct
-                            mutex / rt_mutex), such as buffer fences inside Swap Buffers. However, upstream UI pipeline
-                            stages hand off work across waitqueues (futex, epoll, Binder) with no shared kernel mutex.
-                            Moreover, under heavy contention, walking blocked mutex chains boosts background lock
-                            holders onto big cores, causing false-boosting tail regressions on waitqueue-bound workloads
-                            (List View Fling and High-Hitrate Text). <b>scx_fcp</b> propagates bounded tokens across
-                            waitqueue wakeup edges while capping fan-out, cutting pre-swap Wakeup-DAG latency by 38.4%
-                            and reducing the 90 Hz LITTLE-core trap rate from 80.69% to 0.14%.
-                        </p>
-                    </div>
-                    <img src="assets/figures/eval_proxyexec.svg"
-                        alt="Proxy Execution vs Bounded Wakeup-Token Propagation" width="95%">
+                    <img src="assets/figures/eval_framemetrics.svg?v=20261204" alt="FrameMetrics stage p95 breakdown" width="100%">
                     <p class="is-size-7 has-text-centered">
-                        Comparison of <b>EEVDF w/ ProxyExec</b> and <b>scx_fcp</b> across (a) kernel-lock vs.
-                        waitqueue-DAG stages, (b) false-boosting <i>p</i><sub>99</sub> regressions on waitqueue-bound
-                        workloads, and (c) waitqueue stall rate (&ge; 12 ms) and 90 Hz LITTLE-core trap rate.
+                        FrameMetrics stage attribution on 32-vCPU Cuttlefish. <b>scx_fcp</b> cuts Swap Buffers
+                        <i>p</i><sub>95</sub> from 6.62&ndash;6.75&nbsp;ms to 2.93&nbsp;ms and Command Issue to
+                        1.66&nbsp;ms, while ProxyExec cannot cross idle Binder worker pools.
                     </p>
-                </div>
-            </div>
-        </div>
-    </section>
 
-    <section class="section">
-        <div class="container is-max-desktop">
-            <div class="columns is-centered has-text-centered">
-                <div class="column is-four-fifths">
-                    <h2 class="title is-3">Detailed Topology &amp; Hardware Evaluations</h2>
+                    <img src="assets/figures/result.svg?v=20261204" alt="JankBench and mechanism ablation" width="100%">
+                    <p class="is-size-7 has-text-centered">
+                        (a) Pooled 8-test JankBench on 32-vCPU asymmetric Cuttlefish. (b) Mechanism ablation:
+                        removing token propagation inflates symmetric <i>p</i><sub>95</sub> from 4.85 to 10.52&nbsp;ms;
+                        removing the fan-out cap raises SA8155P fling <i>p</i><sub>99</sub> from 7.44 to
+                        10.60&nbsp;ms; static <b>+OS-Hints</b> degrades both platforms.
+                    </p>
 
                     <div class="content has-text-justified">
                         <p>
-                            <b>1. Multi-Core Scaling (4 / 8 / 16 / 32 vCPUs) &amp; Topology Comparison.</b> Across 400
-                            scaling trials (10 runs per cell) on the 90 Hz 4-stage rendering pipeline and across both
-                            asymmetric (446 : 1024) and symmetric (1024 : 1024) <b>JankBench</b> topologies,
-                            <b>scx_fcp</b> consistently maintains 98.8%&ndash;100% high-capacity core residency and
-                            sub-budget <i>p</i><sub>99</sub> tail latency.
+                            <b>Overhead and guardrails.</b> eBPF cost is 1,321&ndash;1,746&nbsp;ns per callback on
+                            Cuttlefish and 806&ndash;820&nbsp;ns on SA8155P, or 0.24&ndash;0.39&nbsp;ms per frame.
+                            During 45&nbsp;s of contended Settings scrolling, <b>scx_fcp</b> holds 60.0&nbsp;FPS with
+                            0.13% jank (vs. 0.22% CFS) and does not inflate Prime DVFS residency or SoC temperature.
+                            At 100% background load it sustains 99.4&ndash;100.0% big-core residency with
+                            5.96&nbsp;ms <i>p</i><sub>99</sub> and 0.00% jank, while matching CFS background
+                            throughput.
                         </p>
                     </div>
-                    <img src="assets/figures/eval_pipeline.svg" alt="Multi-core scaling across 4, 8, 16, and 32 vCPUs"
-                        width="90%">
-                    <br>
-                    <br>
-                    <img src="assets/figures/eval_jankbench.svg"
-                        alt="AOSP JankBench asymmetric and symmetric breakdown" width="90%">
 
-                    <br>
-                    <br>
-                    <br>
-
-                    <div class="content has-text-justified">
-                        <p>
-                            <b>2. Stage-Level FrameMetrics &amp; AOSP UiBenchJankTests.</b> Stage-level
-                            <i>p</i><sub>95</sub> decomposition across Unknown Delay, Animation, Draw, Command Issue,
-                            and Swap Buffers confirms that <b>scx_fcp</b> eliminates both waitqueue dispatch delays and
-                            render-thread stalls across asymmetric and symmetric topologies, achieving the lowest
-                            weighted <i>p</i><sub>99</sub> latency on <b>UiBenchJankTests</b> (9.33 ms asymmetric, 9.12
-                            ms symmetric).
-                        </p>
+                    <div class="content has-text-centered">
+                        <a class="button is-normal is-rounded is-dark" href="assets/scx_fcp_paper.pdf"
+                            target="_blank">
+                            <span class="icon"><i class="fas fa-file-pdf"></i></span>
+                            <span>Full paper (PDF)</span>
+                        </a>
                     </div>
-                    <img src="assets/figures/eval_framemetrics.svg" alt="AOSP FrameMetrics stage-level p95 breakdown"
-                        width="90%">
-                    <br>
-                    <br>
-                    <img src="assets/figures/eval_uibench.svg"
-                        alt="AOSP UiBenchJankTests asymmetric and symmetric percentiles" width="90%">
-
-                    <br>
-                    <br>
-                    <br>
-
-                    <div class="content has-text-justified">
-                        <p>
-                            <b>3. Full Physical Qualcomm SA8155P SoC Evaluation &amp; In-Kernel eBPF Overhead.</b> We
-                            deploy the identical benchmark suite on a physical 8-core tri-cluster Qualcomm Snapdragon
-                            Automotive SA8155P SoC (4&times; Kryo 485 Silver at 444 capacity + 3&times; Gold at 902 +
-                            1&times; Prime at 1024, Android 14, Linux 6.1.145). Across 10 repetitions (<i>n</i> = 10 runs
-                            per policy, 259,201 total frames) of AOSP <b>JankBench</b> on SA8155P, <b>scx_fcp</b> reduces
-                            Fling mean frame latency by 73.1% over <b>EEVDF</b> (3.203 &plusmn; 0.105 ms vs. 11.913
-                            &plusmn; 3.052 ms; 3.561 ms vs. 14.732 ms across all 8 workloads), 59.7% over
-                            <b>scx_p2dq</b> (7.947 &plusmn; 0.819 ms), and 82.2% over <b>scx_lavd</b> (17.985 &plusmn;
-                            0.682 ms), cutting jank from 6.71% &plusmn; 4.16% (<b>EEVDF</b>) down to 0.03% &plusmn; 0.01%
-                            (a 209&times; reduction). Across 10 repetitions (<i>n</i> = 10 runs per policy, 129,321 total
-                            frames) of AOSP <b>UiBenchJankTests</b> on SA8155P, <b>scx_fcp</b> and <b>scx_fcp (w/o
-                            Hints)</b> reduce weighted <i>p</i><sub>99</sub> latency from 28.24 &plusmn; 3.27 ms
-                            (<b>EEVDF</b>) and 35.67 &plusmn; 4.45 ms (<b>scx_lavd</b>) down to 12.13 &plusmn; 1.57 ms
-                            and 11.08 &plusmn; 1.76 ms (0.03%&ndash;0.05% jank), while eliminating the EAS PELT decay
-                            trap (77.5%&ndash;79.5% Gold+Prime stage residency across 150 60/90/120 Hz pipeline runs vs.
-                            0.19%&ndash;1.07% under <b>EEVDF</b>).
-                        </p>
-                    </div>
-                    <img src="assets/figures/eval_physical.svg"
-                        alt="Full Physical Qualcomm SA8155P SoC Evaluation across JankBench, FrameMetrics, UiBenchJankTests, and Tri-Cluster Residency"
-                        width="95%">
-                    <br>
-                    <br>
-                    <br>
-                    <div class="content has-text-justified">
-                        <p>
-                            <b>4. Complete Side-by-Side Quantitative Tables (32-vCPU Cuttlefish &amp; Physical SA8155P, <i>n</i> = 10 Runs + eBPF Overhead).</b>
-                            The tables below report all 10-repetition (<i>n</i> = 10) statistics (Mean &plusmn; SD, <i>p</i><sub>50</sub>, <i>p</i><sub>95</sub>, <i>p</i><sub>99</sub> &plusmn; SD, Jank %), all 8 <b>JankBench</b> workloads, <b>FrameMetrics</b> stage-level <i>p</i><sub>95</sub>, all 6 <b>UiBenchJankTests</b> workloads, 60/90/120 Hz pipeline cluster residency, and in-kernel eBPF overhead (total CPU seconds and nanoseconds per callback) across both platforms:
-                        </p>
-                        <div class="table-container">
-                            <table class="table is-bordered is-striped is-narrow is-hoverable is-fullwidth" style="font-size: 0.78rem;">
-                                <thead>
-                                    <tr>
-                                        <th>Platform &amp; Suite</th>
-                                        <th>Metric / Workload</th>
-                                        <th>EEVDF</th>
-                                        <th>EEVDF w/ ProxyExec</th>
-                                        <th>scx_p2dq</th>
-                                        <th>scx_lavd</th>
-                                        <th>scx_fcp (w/o Hints)</th>
-                                        <th>scx_fcp (Full, Ours)</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td rowspan="5"><b>32-vCPU Cuttlefish</b><br>(Asymmetric 446:1024,<br>Linux 6.12.74 / 7.2.0-rc9)</td>
-                                        <td><b>JankBench 10-Run Fling (<i>n</i>=10): Mean&plusmn;SD / <i>p</i><sub>95</sub> / <i>p</i><sub>99</sub> / Jank</b></td>
-                                        <td>3.73&plusmn;0.45 / 4.13 / 21.95 / 0.76%</td>
-                                        <td><b>2.57&plusmn;0.39</b> / <b>3.79</b> / 9.98 / <b>0.39%</b></td>
-                                        <td>2.66&plusmn;0.38 / 5.29 / 10.71 / 0.42%</td>
-                                        <td>2.88&plusmn;0.57 / 6.08 / <b>9.70</b> / 0.48%</td>
-                                        <td>2.84&plusmn;0.48 / 8.60 / 14.22 / 0.50%</td>
-                                        <td>2.76&plusmn;0.43 / 5.25 / 13.23 / 0.48%</td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>JankBench All 8 Tests: Mean / <i>p</i><sub>95</sub> / <i>p</i><sub>99</sub> / &ge;12 ms / Jank</b></td>
-                                        <td>7.59 / 22.41 / 39.03 / 17.85% / 4.67%</td>
-                                        <td>5.66 / 19.99 / <b>21.06</b> / 14.77% / 0.47%</td>
-                                        <td>27.23 / 48.14 / 63.94 / 69.18% / 45.23%</td>
-                                        <td>5.31 / 23.15 / 23.59 / 6.43% / <b>0.29%</b></td>
-                                        <td>5.25 / <b>16.50</b> / 24.12 / 6.12% / 0.61%</td>
-                                        <td><b>4.23</b> / 17.11 / 22.65 / <b>5.86%</b> / 0.40%</td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>JankBench eBPF Overhead: Total CPU (s) / Callback Cost (ns/call)</b></td>
-                                        <td>N/A (In-Kernel)</td>
-                                        <td>N/A (In-Kernel)</td>
-                                        <td>71.40 s / 1,225.1 ns/call</td>
-                                        <td>76.12 s / 487.6 ns/call</td>
-                                        <td><b>39.42 s / 108.9 ns/call</b></td>
-                                        <td><b>43.18 s / 113.4 ns/call</b></td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>UiBenchJankTests (<i>n</i>=10): <i>p</i><sub>50</sub> / <i>p</i><sub>95</sub> / <i>p</i><sub>99</sub>&plusmn;SD / Jank</b></td>
-                                        <td>6.79 / 8.90 / 10.45&plusmn;1.82 / 0.13%</td>
-                                        <td>5.00 / 5.20 / 6.55&plusmn;1.79 / 0.12%</td>
-                                        <td>5.00 / 5.00 / <b>6.19&plusmn;1.99</b> / <b>0.08%</b></td>
-                                        <td>5.00 / 7.15 / 10.95&plusmn;8.99 / 0.49%</td>
-                                        <td>5.67 / 7.84 / 11.27&plusmn;10.96 / 0.38%</td>
-                                        <td><b>5.00</b> / <b>6.60</b> / 8.59&plusmn;2.97 / 0.18%</td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>UiBenchJankTests eBPF Overhead: Total CPU (s) / Callback Cost (ns/call)</b></td>
-                                        <td>N/A (In-Kernel)</td>
-                                        <td>N/A (In-Kernel)</td>
-                                        <td>24.14 s / 1,149.7 ns/call</td>
-                                        <td>24.82 s / 500.1 ns/call</td>
-                                        <td><b>10.32 s / 104.2 ns/call</b></td>
-                                        <td><b>13.06 s / 112.3 ns/call</b></td>
-                                    </tr>
-                                    <tr>
-                                        <td rowspan="6"><b>Physical SA8155P SoC</b><br>(4&times;444 : 3&times;902 : 1&times;1024,<br>Android 14, Linux 6.1.145)</td>
-                                        <td><b>JankBench 10-Run Fling (<i>n</i>=10): Mean&plusmn;SD / <i>p</i><sub>95</sub> / <i>p</i><sub>99</sub> / Jank</b></td>
-                                        <td>11.91&plusmn;3.05 / 28.34 / 33.35 / 6.71%</td>
-                                        <td rowspan="6"><i>N/A (Linux 6.12+ feature)</i></td>
-                                        <td>7.95&plusmn;0.82 / 17.11 / 23.86 / 1.29%</td>
-                                        <td>17.99&plusmn;0.68 / 33.81 / 41.55 / 20.58%</td>
-                                        <td>3.44&plusmn;0.40 / 4.89 / 10.34 / 0.44%</td>
-                                        <td><b>3.20&plusmn;0.11 / 4.44 / 7.63 / 0.03%</b></td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>JankBench All 8 Tests: Mean / <i>p</i><sub>95</sub> / <i>p</i><sub>99</sub> / &ge;12 ms / Jank</b></td>
-                                        <td>14.73 / 34.29 / 34.63 / 56.59% / 12.97%</td>
-                                        <td>10.55 / 17.96 / 18.08 / 39.18% / 0.17%</td>
-                                        <td>19.29 / 34.64 / 39.46 / 79.32% / 22.59%</td>
-                                        <td>3.81 / <b>5.85</b> / <b>7.90</b> / 0.10% / <b>0.03%</b></td>
-                                        <td><b>3.56</b> / 5.86 / 8.07 / <b>0.09%</b> / <b>0.03%</b></td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>JankBench eBPF Overhead: Total CPU (s) / Callback Cost (ns/call)</b></td>
-                                        <td>N/A (In-Kernel)</td>
-                                        <td><b>6.83 s / 598.2 ns/call</b></td>
-                                        <td>18.39 s / 935.4 ns/call</td>
-                                        <td>8.65 s / 768.8 ns/call</td>
-                                        <td>8.91 s / 876.8 ns/call</td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>UiBenchJankTests (<i>n</i>=10): <i>p</i><sub>50</sub> / <i>p</i><sub>95</sub> / <i>p</i><sub>99</sub>&plusmn;SD / Jank</b></td>
-                                        <td>14.39 / 25.24 / 28.24&plusmn;3.27 / 1.06%</td>
-                                        <td>12.55 / 18.02 / 20.85&plusmn;2.60 / 0.54%</td>
-                                        <td>17.69 / 28.53 / 35.67&plusmn;4.45 / 1.84%</td>
-                                        <td><b>5.25 / 9.15 / 11.08&plusmn;1.76 / 0.03%</b></td>
-                                        <td>5.30 / 10.66 / 12.13&plusmn;1.57 / 0.05%</td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>UiBenchJankTests eBPF Overhead: Total CPU (s) / Callback Cost (ns/call)</b></td>
-                                        <td>N/A (In-Kernel)</td>
-                                        <td><b>4.81 s / 594.3 ns/call</b></td>
-                                        <td>8.27 s / 904.6 ns/call</td>
-                                        <td>5.97 s / 854.6 ns/call</td>
-                                        <td>6.07 s / 784.5 ns/call</td>
-                                    </tr>
-                                    <tr>
-                                        <td><b>60 / 90 / 120 Hz Pipeline (<i>n</i>=10): High-Capacity (Gold+Prime) Residency</b></td>
-                                        <td>0.19% / 0.24% / 1.07%</td>
-                                        <td>30.11% / 30.76% / 17.83%</td>
-                                        <td>0.57% / 0.68% / 1.33%</td>
-                                        <td>73.51% / 77.62% / 73.64%</td>
-                                        <td><b>77.50% / 78.36% / 79.54%</b></td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                    <img src="assets/figures/eval_overhead.svg"
-                        alt="In-kernel eBPF CPU time and callback execution cost" width="90%">
                 </div>
             </div>
         </div>
@@ -480,8 +296,7 @@
     <footer class="footer">
         <div class="container">
             <div class="content has-text-centered">
-                <a class="icon-link" target="_blank"
-                    href="https://github.com/trieu1162000/scx_fcp/blob/main/paper/main.pdf">
+                <a class="icon-link" target="_blank" href="assets/scx_fcp_paper.pdf">
                     <i class="fas fa-file-pdf"></i>
                 </a>
                 <a class="icon-link" href="https://github.com/trieu1162000/scx_fcp" target="_blank"
