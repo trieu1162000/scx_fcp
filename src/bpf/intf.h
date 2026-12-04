@@ -47,6 +47,7 @@ struct fcp_cpu_ctx {
 	u64 curr_deadline_ns;
 	u32 consec_crit_dispatches;
 	u32 pad;
+	u64 last_kick_ns;
 };
 
 struct fcp_stats {

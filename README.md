@@ -7,10 +7,11 @@
 pipelines such as `Input -> UIThread -> RenderThread -> surfaceflinger ->
 hwcomposer`, where a slow dependency on a LITTLE core stalls the whole frame.
 
-Frame roots are admitted from observed VSYNC-like wakeup periodicity and an
-optional explicit hint set (`default` / `named` profiles). Admitted roots mint
-a bounded critical-path token, and synchronous (`SCX_WAKE_SYNC`) or tight
-same-process handoffs propagate that token to their wakees.
+Frame roots are admitted from observed VSYNC-like wakeup periodicity in the
+default zero-hint build (with an optional explicit AOSP display-service / PID
+hint set in the `named` / `oracle` profiles). Admitted roots mint a bounded
+critical-path token, and synchronous (`SCX_WAKE_SYNC`) or tight same-process
+handoffs propagate that token to their wakees.
 
 All scheduling decisions run in BPF (`src/bpf/main.bpf.c`). The userspace
 loader (`src/main.rs`) discovers CPU capacity topology across all possible
@@ -23,8 +24,8 @@ Tasks are classified into three tiers:
 
 - Tier 0 `FCP_TIER_CRITICAL` holds active token holders on the frame critical
   path.
-- Tier 1 `FCP_TIER_INTERACTIVE` holds render and ANGLE pool threads, kthreads,
-  short high-weight tasks, and recently woken short-running tasks.
+- Tier 1 `FCP_TIER_INTERACTIVE` holds short high-weight tasks and recently
+  woken short-running tasks (per-CPU kthreads go directly to the local DSQ).
 - Tier 2 `FCP_TIER_BACKGROUND` holds everything else.
 
 Each tier has a dedicated DSQ (`FCP_DSQ_CRITICAL`, `FCP_DSQ_INTERACTIVE`,
@@ -92,14 +93,17 @@ their token across preemption within the active frame epoch.
 
 ### Placement and dispatch
 
-- **Critical (`FCP_TIER_CRITICAL`)**: prefers an idle big/Prime CPU (warming
-  the previous big CPU first, then scanning for the highest-capacity idle big
-  core). If no big core is idle, preempts a big CPU running a lower tier via
-  `SCX_KICK_PREEMPT`.
+- **Critical (`FCP_TIER_CRITICAL`)**: prefers an idle Prime/big CPU (taking an
+  idle max-capacity core first, or scanning all online big cores for the
+  highest-capacity idle candidate). If no big core is idle, preempts a big CPU
+  running a lower tier via `SCX_KICK_PREEMPT`.
 - **Interactive (`FCP_TIER_INTERACTIVE`)**: prefers its previous CPU or an idle
-  LITTLE/big CPU, falling back to vtime order in `FCP_DSQ_INTERACTIVE`.
+  big/LITTLE CPU, falling back to vtime order in `FCP_DSQ_INTERACTIVE`.
 - **Background (`FCP_TIER_BACKGROUND`)**: steered to LITTLE cores and
-  `FCP_DSQ_BACKGROUND`.
+  `FCP_DSQ_BACKGROUND`. Tasks restricted by cpuset/affinity to LITTLE cores are
+  also routed through `FCP_DSQ_BACKGROUND` (without the background vtime offset
+  when classified critical/interactive) so restricted Android cpusets never
+  starve.
 - **Starvation guard**: after `starvation_period` (`128` by default)
   consecutive critical/interactive dispatches on a CPU, `fcp_dispatch` rescues
   one task from `FCP_DSQ_BACKGROUND`.
@@ -110,14 +114,16 @@ their token across preemption within the active frame epoch.
 
 | `SCX_FCP_BUILD` | Binary produced by `build_static.sh` | `sched_ext` ops name | Root admission sources |
 | :--- | :--- | :---: | :--- |
-| *(unset)* / `default` | `scx_fcp` | `fcp` | Behavioral VSYNC detector + comm allowlist + `--frame-pids` |
-| `named` | `scx_fcp_named` | `fcp_nh` | Comm allowlist + `--frame-pids` + behavioral fallback |
-| `zero-hint` | `scx_fcp_behavioral` | `fcp_zh` | Pure behavioral VSYNC detector only (`SCX_FCP_ZERO_HINT`) |
+| *(unset)* / `default` | `scx_fcp` | `fcp` | Pure behavioral VSYNC detector only (`SCX_FCP_ZERO_HINT`) |
+| `zero-hint` | `scx_fcp_behavioral` | `fcp_zh` | Pure behavioral VSYNC detector only (`SCX_FCP_ZERO_HINT`, `fcp_zh` ops) |
+| `named` | `scx_fcp_named` | `fcp_nh` | AOSP display-service comm allowlist + `--frame-pids` + behavioral fallback (`SCX_FCP_NAMED`) |
 | `oracle` | `scx_fcp_oracle` | `fcp_or` | Evaluation oracle build (`SCX_FCP_ORACLE`) |
 
-Additional compile-time ablation flags: `SCX_FCP_NO_TOKEN=1` (disables token
-propagation) and `SCX_FCP_NO_FANOUT_CAP=1` (disables the per-burst same-TGID
-fan-out cap).
+Additional compile-time ablation flags (both retain `SCX_FCP_ZERO_HINT` so
+ablations are un-confounded by comm/PID hints): `SCX_FCP_NO_TOKEN=1`
+(`scx_fcp_notoken`, ops `fcp_nt`, disables token propagation) and
+`SCX_FCP_NO_FANOUT_CAP=1` (`scx_fcp_nofanout`, ops `fcp_nf`, disables the
+per-burst same-TGID fan-out cap).
 
 ## Platform scope
 
@@ -138,36 +144,47 @@ control through `cpu.max`.
 
 ## Options
 
-- `-f`, `--frame-budget-us`: frame budget used for token TTL and deadlines
-  (default `16667` for 60 Hz; use `11111` for 90 Hz and `8333` for 120 Hz).
+- `-f`, `--frame-budget-us`: fallback/ceiling frame budget in microseconds
+  (default `16667` for 60 Hz; adaptive LTPO clamping covers `5555..16667 us`
+  for `60–180 Hz` panels, while explicit `-f > 16667` raises the upper bound for
+  slower automotive/embedded displays).
 - `-c`, `--slice-crit-us`: critical slice in microseconds (default `2000`).
 - `-i`, `--slice-intr-us`: interactive slice in microseconds (default `3000`).
-- `-b`, `--slice-bg-us`: background slice in microseconds (default `6000`).
+- `-b`, `--slice-bg-us`: background slice in microseconds (default `500`).
 - `--big-cpus`: comma-separated big or Prime CPU IDs (e.g.
   `--big-cpus 16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31`). If omitted,
-  reads `/sys/devices/system/cpu/cpu*/cpu_capacity` and falls back to the upper
-  half of the possible CPU set.
+  auto-detects online CPU capacity topology from sysfs.
+- `--force-split`: force a 50/50 LITTLE/big split across online CPUs when sysfs
+  capacity is uniform (synthetic VM stress mode).
 - `--frame-pids`: comma-separated thread IDs added to `frame_root_pids`
-  (rejected by the `zero-hint` build).
-- `--no-preempt`: disable wakeup preemption kicks for critical tasks.
-- `--starvation-period`: maximum consecutive critical dispatches before rescuing
-  one background task (default `128`).
+  (supported only in `named` and `oracle` builds; rejected in `default`,
+  `zero-hint`, `no-token`, and `no-fanout` builds).
 - `-s`, `--stats-interval-s`: telemetry print interval in seconds (default `2`,
   `0` disables periodic printing).
 
 ## Topology discovery
 
 The loader sizes its CPU arrays with `libbpf_rs::num_possible_cpus()` (capped at
-`MAX_CPUS`), then selects the big/Prime set in this order:
+`MAX_CPUS`), filters to online CPUs (`/sys/devices/system/cpu/cpuN` exists and
+`online` is not `"0"`), reads per-CPU raw capacity from `cpu_capacity` (ARM64 /
+RISC-V DT), `acpi_cppc/highest_perf` (x86_64 hybrid CPPC), or
+`cpufreq/cpuinfo_max_freq` (DVFS max kHz, falling back to `1024`), normalizes
+the maximum online capacity to `1024`, and selects big/Prime CPUs in order:
 
-1. If `--big-cpus` is set, listed CPUs get capacity `1024`; all others get
-   `446`.
-2. Otherwise, if `cpu_capacity` is asymmetric, CPUs at or above the midpoint
-   of the observed minimum and maximum are marked big.
-3. If `cpu_capacity` is missing or uniform, the upper half of possible CPUs is
-   marked big and the lower half LITTLE.
+1. If `--big-cpus` is set, listed online CPUs get capacity `1024` (`is_big = 1`)
+   and remaining online CPUs get `446` (`is_big = 0`).
+2. Otherwise, if online capacities are asymmetric (`max_cap > min_cap`), online
+   CPUs with `cap >= min_cap + max((max_cap - min_cap) / 4, 1)` are marked big
+   (grouping Gold + Prime above Silver on 2-cluster and 3-cluster SoCs) and
+   sorted descending by capacity so Prime cores precede Gold cores.
+3. Otherwise, if `--force-split` is set on a uniform-capacity system, the upper
+   half of online CPUs is marked big (`1024`) and the lower half LITTLE (`446`).
+4. Otherwise (uniform capacity without `--force-split`), all online CPUs run at
+   full capacity (`1024`, `is_big = 1`, `has_little_cores = 0`).
 
-The resulting capacity and big-core masks are written to BPF `.rodata`.
+Offline/non-present CPUs are marked `capacity = 0`, `is_big = 0`, and excluded
+from the big/LITTLE rings. The resulting arrays and `max_cpu_cap` /
+`big_cpu_ids` are written to BPF `.rodata`.
 
 ## Telemetry
 
@@ -257,5 +274,5 @@ class, and idle state.
 
 **How do I mark a custom benchmark thread as a root?**
 
-Use `--frame-pids TID` with the default or named build. The zero-hint build
-accepts behavioral admission only.
+Use `--frame-pids TID` with the `named` (or `oracle`) build. The `default` and
+`zero-hint` builds accept behavioral admission only.

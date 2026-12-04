@@ -2,16 +2,37 @@
 
 ## 0. Host Cuttlefish packages and KVM / vhost permissions
 
-Ensure `cuttlefish-base`, `cuttlefish-user`, and KVM/`vhost_vsock` device
-permissions are active on the host before launching Cuttlefish:
+`cuttlefish-base` and `cuttlefish-user` are not in the Ubuntu archive. Install
+them from the Google Artifact Registry:
 
 ```bash
+HOST="us-apt.pkg.dev"
+KEY_PATH="doc/repo-signing-key.gpg"
+REPO_PATH="projects/android-cuttlefish-artifacts"
+
+curl -fsSL "https://${HOST}/${KEY_PATH}" \
+  | sudo gpg --dearmor --yes -o /etc/apt/trusted.gpg.d/android-cuttlefish.gpg
+echo "deb [trusted=yes] https://${HOST}/${REPO_PATH} android-cuttlefish main" \
+  | sudo tee /etc/apt/sources.list.d/artifact-registry.list
+
+sudo apt-get update
 sudo apt-get install -y cuttlefish-base cuttlefish-user iproute2
-sudo modprobe kvm_intel vhost_net vhost_vsock
+sudo modprobe kvm_intel vhost_net vhost_vsock   # use kvm_amd on AMD hosts
 sudo usermod -aG kvm,cvdnetwork,render "$USER"
-sudo service cuttlefish-host-resources start
-sudo chmod 666 /dev/kvm /dev/vhost-vsock /dev/vhost-net /dev/net/tun
+sudo /etc/init.d/cuttlefish-host-resources start 2>/dev/null || true
 ```
+
+Log out and back in (or open a new login shell) so the new groups apply, then
+verify:
+
+```bash
+id
+which cvd
+ls -l /dev/kvm /dev/vhost-net /dev/vhost-vsock
+```
+
+Use the `cvd`/`crosvm` installed by these packages. Do not keep a separately
+built `~/.local/bin/crosvm` ahead of them in `PATH`.
 
 ## 1. Prebuilt Cuttlefish image and `6.12.74-android16` kernel (No Kernel Rebuild Required)
 

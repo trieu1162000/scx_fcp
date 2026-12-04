@@ -46,14 +46,18 @@ struct Opts {
     slice_intr_us: u64,
 
     /// Background task time slice in microseconds.
-    #[clap(short = 'b', long, default_value = "6000")]
+    #[clap(short = 'b', long, default_value = "500")]
     slice_bg_us: u64,
 
-    /// Comma-separated list of big/Prime CPU IDs (if omitted, reads cpu_capacity or defaults to top half of CPUs).
+    /// Comma-separated list of big/Prime CPU IDs (if omitted, auto-detects sysfs capacity topology).
     #[clap(long, default_value = "")]
     big_cpus: String,
 
-    /// Comma-separated list of thread IDs to register as explicit frame roots. Disabled in the zero-hint build.
+    /// Force 50/50 LITTLE/big split even when sysfs capacity is uniform (synthetic VM stress mode).
+    #[clap(long, default_value_t = false)]
+    force_split: bool,
+
+    /// Comma-separated list of thread IDs to register as explicit frame roots (named/oracle builds only).
     #[clap(long, default_value = "")]
     frame_pids: String,
 
@@ -65,53 +69,120 @@ struct Opts {
     pub libbpf: LibbpfOpts,
 }
 
-fn detect_cpu_capacities(nr_cpus: usize, big_cpus_arg: &str) -> (Vec<u64>, Vec<u8>) {
-    let mut caps = vec![1024u64; nr_cpus];
-    let mut is_big = vec![0u8; nr_cpus];
+fn read_sysfs_u64(path: &str) -> Option<u64> {
+    fs::read_to_string(path)
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&v| v > 0)
+}
 
-    let mut has_asymmetric_sysfs = false;
-    let mut min_cap = u64::MAX;
-    let mut max_cap = 0u64;
+fn detect_cpu_capacities(
+    nr_cpus: usize,
+    big_cpus_arg: &str,
+    force_split: bool,
+) -> Result<(Vec<u64>, Vec<u8>, Vec<bool>, u64)> {
+    let mut caps = vec![0u64; nr_cpus];
+    let mut is_big = vec![0u8; nr_cpus];
+    let mut online = vec![false; nr_cpus];
 
     for cpu in 0..nr_cpus {
-        let path = format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", cpu);
-        if let Ok(content) = fs::read_to_string(&path)
-            && let Ok(val) = content.trim().parse::<u64>()
-            && val > 0
-        {
-            caps[cpu] = val;
-            min_cap = min_cap.min(val);
-            max_cap = max_cap.max(val);
+        let cpu_dir = format!("/sys/devices/system/cpu/cpu{}", cpu);
+        if !std::path::Path::new(&cpu_dir).exists() {
+            continue;
         }
+        let online_path = format!("{}/online", cpu_dir);
+        online[cpu] = match fs::read_to_string(&online_path) {
+            Ok(content) => content.trim() != "0",
+            Err(_) => true,
+        };
+    }
+    if !online.iter().any(|&o| o) {
+        online.fill(true);
     }
 
-    if max_cap > min_cap && min_cap < u64::MAX {
-        has_asymmetric_sysfs = true;
+    let mut raw_max = 0u64;
+    for cpu in 0..nr_cpus {
+        if !online[cpu] {
+            continue;
+        }
+        let raw = read_sysfs_u64(&format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", cpu))
+            .or_else(|| {
+                read_sysfs_u64(&format!(
+                    "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
+                    cpu
+                ))
+            })
+            .or_else(|| {
+                read_sysfs_u64(&format!(
+                    "/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq",
+                    cpu
+                ))
+            })
+            .unwrap_or(1024);
+        caps[cpu] = raw;
+        raw_max = raw_max.max(raw);
     }
+
+    let mut min_cap = u64::MAX;
+    let mut max_cap = 0u64;
+    for cpu in 0..nr_cpus {
+        if !online[cpu] {
+            caps[cpu] = 0;
+            is_big[cpu] = 0;
+            continue;
+        }
+        let val = if raw_max > 0 {
+            (((caps[cpu] as u128 * 1024) / raw_max as u128) as u64).max(1)
+        } else {
+            1024
+        };
+        caps[cpu] = val;
+        min_cap = min_cap.min(val);
+        max_cap = max_cap.max(val);
+    }
+
+    let has_asymmetric_sysfs = max_cap > min_cap && min_cap < u64::MAX;
 
     if !big_cpus_arg.trim().is_empty() {
         for cpu in 0..nr_cpus {
-            caps[cpu] = 446;
+            caps[cpu] = if online[cpu] { 446 } else { 0 };
             is_big[cpu] = 0;
         }
+        let mut matched_any = false;
         for tok in big_cpus_arg.split(',') {
             if let Ok(c) = tok.trim().parse::<usize>()
                 && c < nr_cpus
+                && online[c]
             {
                 caps[c] = 1024;
                 is_big[c] = 1;
+                matched_any = true;
             }
         }
-    } else if has_asymmetric_sysfs {
-        let threshold = (min_cap + max_cap) / 2;
-        for cpu in 0..nr_cpus {
-            is_big[cpu] = if caps[cpu] >= threshold { 1 } else { 0 };
+        if !matched_any {
+            bail!(
+                "--big-cpus {:?} did not match any online CPU in 0..{}",
+                big_cpus_arg,
+                nr_cpus
+            );
         }
-    } else {
-        // Default big.LITTLE partition on symmetric VMs (e.g. 4-vCPU Cuttlefish: CPUs 0..N/2 LITTLE, N/2..N big)
-        let split = (nr_cpus / 2).max(1);
+        max_cap = 1024;
+    } else if has_asymmetric_sysfs {
+        let threshold = min_cap + ((max_cap - min_cap) / 4).max(1);
         for cpu in 0..nr_cpus {
-            if cpu >= split {
+            is_big[cpu] = if online[cpu] && caps[cpu] >= threshold {
+                1
+            } else {
+                0
+            };
+        }
+    } else if force_split {
+        let online_ids: Vec<usize> = (0..nr_cpus).filter(|&c| online[c]).collect();
+        let split = (online_ids.len() / 2).max(1);
+        for (idx, &cpu) in online_ids.iter().enumerate() {
+            if idx >= split || online_ids.len() == 1 {
                 caps[cpu] = 1024;
                 is_big[cpu] = 1;
             } else {
@@ -119,18 +190,32 @@ fn detect_cpu_capacities(nr_cpus: usize, big_cpus_arg: &str) -> (Vec<u64>, Vec<u
                 is_big[cpu] = 0;
             }
         }
+        max_cap = 1024;
+    } else {
+        // Uniform sysfs capacity (e.g. symmetric SMP/VM): treat all online CPUs as full capacity.
+        for cpu in 0..nr_cpus {
+            if online[cpu] {
+                caps[cpu] = 1024;
+                is_big[cpu] = 1;
+            }
+        }
+        max_cap = 1024;
     }
 
-    (caps, is_big)
+    Ok((caps, is_big, online, max_cap))
 }
 
 fn main() -> Result<()> {
     let opts = Opts::parse();
 
-    if option_env!("SCX_FCP_BUILD_PROFILE") == Some("zero-hint")
+    let build_profile = option_env!("SCX_FCP_BUILD_PROFILE");
+    if !matches!(build_profile, Some("named") | Some("oracle"))
         && !opts.frame_pids.trim().is_empty()
     {
-        bail!("--frame-pids is disabled in the zero-hint build");
+        bail!(
+            "--frame-pids is only supported in the named/oracle build profiles (current: {})",
+            build_profile.unwrap_or("default")
+        );
     }
 
     simplelog::TermLogger::init(
@@ -146,7 +231,8 @@ fn main() -> Result<()> {
         .unwrap_or(8)
         .min(fcp_consts_MAX_CPUS as usize);
 
-    let (caps, is_big) = detect_cpu_capacities(nr_cpus, &opts.big_cpus);
+    let (caps, is_big, online, max_cap) =
+        detect_cpu_capacities(nr_cpus, &opts.big_cpus, opts.force_split)?;
 
     let mut open_object = MaybeUninit::<OpenObject>::uninit();
     let skel_builder = BpfSkelBuilder::default();
@@ -160,11 +246,54 @@ fn main() -> Result<()> {
         rodata.slice_intr_ns = opts.slice_intr_us * 1000;
         rodata.slice_bg_ns = opts.slice_bg_us * 1000;
 
+        let mut big_list: Vec<u8> = Vec::new();
+        let mut little_list: Vec<u8> = Vec::new();
         for cpu in 0..nr_cpus {
             rodata.cpu_capacity[cpu] = caps[cpu];
             rodata.is_big_core[cpu] = is_big[cpu];
+            if !online[cpu] {
+                continue;
+            }
+            if is_big[cpu] != 0 {
+                big_list.push(cpu as u8);
+            } else {
+                little_list.push(cpu as u8);
+            }
         }
-        rodata.has_little_cores = if is_big.iter().take(nr_cpus).any(|&b| b == 0) { 1 } else { 0 };
+        big_list.sort_by(|&a, &b| {
+            caps[b as usize]
+                .cmp(&caps[a as usize])
+                .then(a.cmp(&b))
+        });
+
+        let max_cpus = fcp_consts_MAX_CPUS as usize;
+        rodata.max_cpu_cap = max_cap;
+        rodata.nr_big_cpus = big_list.len() as u32;
+        for (i, &cpu) in big_list.iter().enumerate().take(max_cpus) {
+            rodata.big_cpu_ids[i] = cpu;
+        }
+
+        let online_list: Vec<u8> = (0..nr_cpus)
+            .filter(|&c| online[c])
+            .map(|c| c as u8)
+            .collect();
+        for k in 0..max_cpus {
+            rodata.big_cpu_ring[k] = if !big_list.is_empty() {
+                big_list[k % big_list.len()]
+            } else if !online_list.is_empty() {
+                online_list[k % online_list.len()]
+            } else {
+                (k % nr_cpus.max(1)) as u8
+            };
+            rodata.little_cpu_ring[k] = if !little_list.is_empty() {
+                little_list[k % little_list.len()]
+            } else if !big_list.is_empty() {
+                big_list[k % big_list.len()]
+            } else {
+                (k % nr_cpus.max(1)) as u8
+            };
+        }
+        rodata.has_little_cores = if !little_list.is_empty() { 1 } else { 0 };
     }
 
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
@@ -249,6 +378,23 @@ fn main() -> Result<()> {
                     bss.stat_edges_budget_rejected,
                     bss.stat_edges_tgid_window_rejected,
                     bss.stat_preempt_kick_capped,
+                );
+                info!(
+                    "[scx_fcp] enq pick_calls={} idle_kicks={} preempt_kicks={} no_target={}",
+                    bss.stat_enq_pick_calls,
+                    bss.stat_enq_idle_kicks,
+                    bss.stat_enq_preempt_kicks,
+                    bss.stat_enq_no_target,
+                );
+                let avg_budget = if bss.stat_root_budget_uses > 0 {
+                    bss.stat_root_budget_sum_ns / bss.stat_root_budget_uses
+                } else {
+                    0
+                };
+                info!(
+                    "[scx_fcp] ltpo root_budget_uses={} avg_budget_ns={}",
+                    bss.stat_root_budget_uses,
+                    avg_budget,
                 );
             }
         }

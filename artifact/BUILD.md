@@ -25,6 +25,11 @@ Additional toolchains:
 
 Set `ANDROID_HOME`, `JAVA_HOME`, and `AOSP_TESTS` in [`artifact/config.env`](config.env) (or in your shell environment).
 
+For Cuttlefish host packages and KVM/vhost permissions, follow
+[`SETUP.md` §0](SETUP.md#0-host-cuttlefish-packages-and-kvm--vhost-permissions).
+The `cuttlefish-base` / `cuttlefish-user` packages are not in the Ubuntu
+archive; `SETUP.md` shows the Google Artifact Registry setup.
+
 ## 2. Scheduler and synthetic benchmark
 
 The canonical scheduler source lives at `$SCX_ROOT/scheds/rust/scx_fcp` (mirrored and developed in `src/`).
