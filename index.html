@@ -210,21 +210,9 @@
                         </p>
                     </div>
 
-                    <div class="table-container">
-                        <table class="table is-bordered is-striped is-narrow is-hoverable is-fullwidth"
-                            style="font-size: 0.82rem;">
-                            <caption class="is-size-7">Headline results. Full six-policy tables are in the paper.</caption>
-                            <thead>
-                                <tr><th>Platform</th><th>Metric</th><th>Baseline</th><th>scx_fcp</th></tr>
-                            </thead>
-                            <tbody>
-                                <tr><td>CF-32 Asym. 90 Hz</td><td><i>p</i><sub>99</sub> latency</td><td>18.74 ms (EEVDF)</td><td><b>9.05 ms</b></td></tr>
-                                <tr><td>CF-32 Asym.</td><td>JankBench mean</td><td>4.636 ms (EEVDF)</td><td><b>3.525 ms</b> (&minus;24.0%)</td></tr>
-                                <tr><td>SA8155P</td><td>JankBench mean / <i>p</i><sub>50</sub></td><td>15.610 / 16.869 ms (CFS)</td><td><b>12.042 / 4.021 ms</b> (4.20&times; <i>p</i><sub>50</sub>)</td></tr>
-                                <tr><td>SA8155P</td><td>UiBench <i>p</i><sub>99</sub> / jank</td><td>24.58 ms / 0.47% (CFS)</td><td><b>12.08 ms / 0.04%</b></td></tr>
-                            </tbody>
-                        </table>
-                    </div>
+                    <p class="is-size-7 has-text-centered">
+                        Full six-policy tables and per-workload breakdowns are in the paper (PDF below).
+                    </p>
 
                     <img src="assets/figures/eval_pipeline.svg?v=20261206" alt="Multi-core scaling across 4, 8, 16, and 32 vCPUs"
                         width="100%">
@@ -238,7 +226,7 @@
                     <img src="assets/figures/eval_physical.svg?v=20261206" alt="Physical SA8155P evaluation" width="100%">
                     <p class="is-size-7 has-text-centered">
                         Physical SA8155P: 60/90/120&nbsp;Hz pipeline <i>p</i><sub>99</sub>, 90&nbsp;Hz tri-cluster
-                        stage residency, and contended AOSP suites. <b>scx_fcp</b> puts 99.8% of 90&nbsp;Hz critical
+                        stage residency (panel d bars show Silver/Gold/Prime share), and contended AOSP suites. <b>scx_fcp</b> puts 99.8% of 90&nbsp;Hz critical
                         stages on Gold/Prime cores and cuts pipeline <i>p</i><sub>99</sub> from 14.79&nbsp;ms (CFS)
                         to 7.51&nbsp;ms.
                     </p>
