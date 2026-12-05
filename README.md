@@ -2,122 +2,71 @@
 
 ## Overview
 
-`scx_fcp` is a frame critical-path `sched_ext` scheduler for heterogeneous
-`big.LITTLE` and tri-cluster Android SoCs. It targets VSYNC-driven display
-pipelines such as `Input -> UIThread -> RenderThread -> surfaceflinger ->
-hwcomposer`, where a slow dependency on a LITTLE core stalls the whole frame.
+`scx_fcp` is a frame critical-path `sched_ext` scheduler designed for
+heterogeneous `big.LITTLE` and tri-cluster Android SoCs. It targets VSYNC-driven
+display pipelines
+(`Input -> UIThread -> RenderThread -> surfaceflinger -> hwcomposer`), where
+misplacing a short-running dependency onto an energy-efficient LITTLE core
+stalls the entire end-to-end frame.
 
-Frame roots are admitted from observed VSYNC-like wakeup periodicity in the
-default zero-hint build (with an optional explicit AOSP display-service / PID
-hint set in the `named` / `oracle` profiles). Admitted roots mint a bounded
-critical-path token, and synchronous (`SCX_WAKE_SYNC`) or tight same-process
-handoffs propagate that token to their wakees.
-
-All scheduling decisions run in BPF (`src/bpf/main.bpf.c`). The userspace
-loader (`src/main.rs`) discovers CPU capacity topology across all possible
-CPUs, writes BPF `.rodata`, optionally registers frame-root PIDs, attaches the
-scheduler through `bpf_struct_ops`, and reports runtime counters.
+In its default zero-hint configuration, `scx_fcp` admits frame roots purely from
+observed VSYNC-like wakeup periodicity (while optionally supporting explicit
+AOSP display-service and PID hints in the `named` and `oracle` profiles).
+Admitted roots mint a bounded critical-path token that propagates across
+synchronous IPC (`SCX_WAKE_SYNC`) and tight same-process (`TGID`) handoffs. All
+fast-path scheduling decisions execute in BPF (`src/bpf/main.bpf.c`); the
+userspace loader (`src/main.rs`) discovers online CPU capacity topology,
+populates BPF `.rodata`, optionally registers explicit frame-root PIDs, attaches
+the scheduler via `bpf_struct_ops`, and reports runtime counters.
 
 ## How it works
 
-Tasks are classified into three tiers:
+`scx_fcp` coordinates three coupled mechanisms to protect the frame critical
+path without modifying Android userspace or framework code:
 
-- Tier 0 `FCP_TIER_CRITICAL` holds active token holders on the frame critical
-  path.
-- Tier 1 `FCP_TIER_INTERACTIVE` holds short high-weight tasks and recently
-  woken short-running tasks (per-CPU kthreads go directly to the local DSQ).
-- Tier 2 `FCP_TIER_BACKGROUND` holds everything else.
+1. **DAG-source behavioral frame-root admission**: Identifies frame-entry
+   threads from their VSYNC-like wakeup periodicity and causal fan-out
+   structure.
+2. **Bounded causal token inheritance**: Propagates a single frame-context token
+   across synchronous IPC edges and at most one sequential same-TGID handoff per
+   burst.
+3. **Slack-ordered dispatch and cluster steering**: Converts the active token
+   into a proportional-slack deadline and steers critical stages onto
+   high-capacity cores.
 
-Each tier has a dedicated DSQ (`FCP_DSQ_CRITICAL`, `FCP_DSQ_INTERACTIVE`,
-`FCP_DSQ_BACKGROUND`). Critical tasks also use direct local dispatch
-(`SCX_DSQ_LOCAL`) and wakeup preemption when a big/Prime CPU is available.
+Tasks are partitioned into three queues by execution tier:
 
-```mermaid
-flowchart TD
-    Wakeup["Wakeup / select_cpu"] --> Token["Frame root admission<br/>and token inheritance"]
-    Token --> Tier0[("FCP_DSQ_CRITICAL")]
-    Token --> Tier1[("FCP_DSQ_INTERACTIVE")]
-    Token --> Tier2[("FCP_DSQ_BACKGROUND")]
-    Tier0 --> Big["big / Prime CPU"]
-    Tier1 --> Big
-    Tier1 --> Little["LITTLE CPU"]
-    Tier2 --> Little
-```
+- **Critical**: Active token holders on the frame critical path.
+- **Interactive**: Short, high-weight tasks and recently woken short-running
+  work.
+- **Background**: All remaining compute-bound or background work.
 
-### Behavioral frame-root admission
+High-capacity (big/Prime) cores drain critical, then interactive, then
+background work, whereas LITTLE cores isolate background execution.
 
-A task can be promoted to a behavioral frame root after a real sleep block
-(never after preemption) when it satisfies all of the following invariants in
-`fcp_root_admit_behavior()`:
+<p align="center">
+  <img src="assets/scx_fcp_dataflow.svg"
+       alt="Animated scx_fcp dataflow: one frame through the VSYNC budget"
+       width="100%">
+</p>
 
-- **Inter-frame sleep gate**: blocked for at least `1200 us`
-  (`FCP_ROOT_SLEEP_GATE_NS`).
-- **Sub-frame filter & VSYNC period window**: inter-wake period between
-  `3500 us` (`FCP_ROOT_PERIOD_MIN_NS`) and `85000 us`
-  (`FCP_ROOT_PERIOD_MAX_NS`); sub-frame wakeups (`< 3.5 ms`) are treated as
-  intra-frame blocks rather than new frame epochs, and pauses `> 85 ms`
-  preserve root status across idle intervals between user gestures.
-- **Bounded frame service**: EWMA runtime of at least `80 us`
-  (`FCP_ROOT_MIN_RUNTIME_NS`) and at most `75%` of the period
-  (`(period_ns * 3) >> 2`).
-- **Causal peer handoff & DAG source invariant**: woke at least one peer thread
-  in the preceding burst (`woke_peer > 0`), and was not woken by a non-leader
-  peer thread in the same process (`internal_peer_wake`).
+_Animated dataflow: one frame through root admission, bounded token inheritance,
+and slack-ordered dispatch. The red boundary marks the VSYNC budget._
 
-Each qualifying wake increments `periodicity_score` by `2` (capped at `10`,
-`FCP_ROOT_MAX_SCORE`), and a non-qualifying wake decrements it by `1`. Reaching
-a score of `2` (`FCP_ROOT_PROMOTE_SCORE`) promotes the thread to a behavioral
-root. Continuous CPU-bound execution without waking (`> 100 ms`) demotes a
-behavioral root with a `50 ms` cooldown (`FCP_ROOT_COOLDOWN_NS`). Downstream
-tasks holding an inherited token are suppressed from self-promoting in the same
-epoch.
-
-### Bounded token inheritance
-
-A wake edge in `fcp_token_try_inherit()` is eligible when the waker holds an
-unexpired token (`token_expire_ns > now`) and either:
-
-- the wakeup carries `SCX_WAKE_SYNC`, or
-- the waker and wakee share the same TGID (`waker->tgid == p->tgid`), the
-  waker ran within the stage window (`<= 3.5 ms`, `FCP_SAME_TGID_WINDOW_NS`),
-  woke from a real block within the last `15 ms`, and has not yet exhausted its
-  per-burst fan-out cap (`woke_peer <= 1`, preventing fan-out storms to worker
-  pools).
-
-The wakee inherits the frame's absolute expiration timestamp, increments
-`fcp_depth` (`<= MAX_FCP_DEPTH`, `5`), and receives a depth-aware deadline
-`now + slice_crit_ns + fcp_depth * 250 us`. Non-root tokens are revoked after
-`4.0 ms` of cumulative service (`FCP_REVOKE_SERVICE_NS`) or on a short yield
-below `50 us` (`FCP_SHORT_YIELD_NS` when preempted), whereas frame roots retain
-their token across preemption within the active frame epoch.
-
-### Placement and dispatch
-
-- **Critical (`FCP_TIER_CRITICAL`)**: prefers an idle Prime/big CPU (taking an
-  idle max-capacity core first, or scanning all online big cores for the
-  highest-capacity idle candidate). If no big core is idle, preempts a big CPU
-  running a lower tier via `SCX_KICK_PREEMPT`.
-- **Interactive (`FCP_TIER_INTERACTIVE`)**: prefers its previous CPU or an idle
-  big/LITTLE CPU, falling back to vtime order in `FCP_DSQ_INTERACTIVE`.
-- **Background (`FCP_TIER_BACKGROUND`)**: steered to LITTLE cores and
-  `FCP_DSQ_BACKGROUND`. Tasks restricted by cpuset/affinity to LITTLE cores are
-  also routed through `FCP_DSQ_BACKGROUND` (without the background vtime offset
-  when classified critical/interactive) so restricted Android cpusets never
-  starve.
-- **Starvation guard**: after `starvation_period` (`128` by default)
-  consecutive critical/interactive dispatches on a CPU, `fcp_dispatch` rescues
-  one task from `FCP_DSQ_BACKGROUND`.
+The mechanisms are deliberately lightweight: admission uses only wakeup behavior
+and causal structure; the token is bounded in time and depth; and dispatch uses
+remaining frame slack and CPU capacity. No app instrumentation, framework hook,
+or per-task PELT model is required.
 
 ## Build variants
 
 `build.rs` selects a BPF compile-time profile through `SCX_FCP_BUILD`:
 
-| `SCX_FCP_BUILD` | Binary produced by `build_static.sh` | `sched_ext` ops name | Root admission sources |
-| :--- | :--- | :---: | :--- |
-| *(unset)* / `default` | `scx_fcp` | `fcp` | Pure behavioral VSYNC detector only (`SCX_FCP_ZERO_HINT`) |
-| `zero-hint` | `scx_fcp_behavioral` | `fcp_zh` | Pure behavioral VSYNC detector only (`SCX_FCP_ZERO_HINT`, `fcp_zh` ops) |
-| `named` | `scx_fcp_named` | `fcp_nh` | AOSP display-service comm allowlist + `--frame-pids` + behavioral fallback (`SCX_FCP_NAMED`) |
-| `oracle` | `scx_fcp_oracle` | `fcp_or` | Evaluation oracle build (`SCX_FCP_ORACLE`) |
+- **`default` / unset** → `scx_fcp` (`fcp`): behavioral VSYNC only.
+- **`zero-hint`** → `scx_fcp_behavioral` (`fcp_zh`): behavioral VSYNC only.
+- **`named`** → `scx_fcp_named` (`fcp_nh`): AOSP comm allowlist, `--frame-pids`,
+  and behavioral fallback.
+- **`oracle`** → `scx_fcp_oracle` (`fcp_or`): evaluation oracle.
 
 Additional compile-time ablation flags (both retain `SCX_FCP_ZERO_HINT` so
 ablations are un-confounded by comm/PID hints): `SCX_FCP_NO_TOKEN=1`
@@ -127,26 +76,27 @@ per-burst same-TGID fan-out cap).
 
 ## Platform scope
 
-| Target | Kernel / ABI | Architecture | Repository |
-| :--- | :--- | :---: | :--- |
-| **Android Cuttlefish** (`4/8/16/32` vCPUs) | Android 16 GKI `6.12.74` (prebuilt `boot.img`) & mainline `7.2.0-rc9` | `x86_64` | This repository (`scx_fcp` + `scx`) |
-| **Qualcomm SA8155P** (`4+3+1` Kryo 485) | Android 14 GKI `6.1.145` + `sched_ext` backport | `aarch64` | [`trieu1162000/scx-6.1`](https://github.com/trieu1162000/scx-6.1) |
+- **Android Cuttlefish** (4/8/16/32 vCPU): Android 16 GKI `6.12.74` (prebuilt
+  `boot.img`) and mainline `7.2.0-rc9`; `x86_64`.
+- **Qualcomm SA8155P** (4+3+1 Kryo 485): Android 14 GKI `6.1.145` with the
+  `sched_ext` backport; `aarch64`;
+  [`scx-6.1`](https://github.com/trieu1162000/scx-6.1).
 
 ## Use cases
 
-`scx_fcp` targets latency-sensitive interactive and display workloads on
-heterogeneous Android systems, where UI, render, SurfaceFlinger, and display
+`scx_fcp` is designed for latency-sensitive interactive and display workloads on
+heterogeneous Android systems, where UI, rendering, SurfaceFlinger, and display
 handoffs form a synchronous per-frame critical path.
 
-It is not intended for throughput-oriented batch or HPC workloads on
-homogeneous servers, or for deployments that require hard cgroup bandwidth
-control through `cpu.max`.
+Conversely, it is not intended for throughput-oriented batch or HPC workloads on
+homogeneous servers, nor for deployments requiring hard cgroup bandwidth
+enforcement via `cpu.max`.
 
 ## Options
 
 - `-f`, `--frame-budget-us`: fallback/ceiling frame budget in microseconds
-  (default `16667` for 60 Hz; adaptive LTPO clamping covers `5555..16667 us`
-  for `60–180 Hz` panels, while explicit `-f > 16667` raises the upper bound for
+  (default `16667` for 60 Hz; adaptive LTPO clamping covers `5555..16667 us` for
+  `60–180 Hz` panels, while explicit `-f > 16667` raises the upper bound for
   slower automotive/embedded displays).
 - `-c`, `--slice-crit-us`: critical slice in microseconds (default `2000`).
 - `-i`, `--slice-intr-us`: interactive slice in microseconds (default `3000`).
@@ -214,16 +164,22 @@ setup, including the Cuttlefish boot override.
 
 ## Repository layout
 
-| Path | Description |
-| :--- | :--- |
-| `src/bpf/main.bpf.c`, `src/bpf/intf.h` | BPF `sched_ext` implementation (root admission, token propagation, tier placement) |
-| `src/main.rs`, `build.rs` | Userspace loader, topology discovery (`libbpf_rs::num_possible_cpus()`), profile builder |
-| `scripts/build_static.sh` | Builds static scheduler binaries (`scx_fcp`, `scx_fcp_named`, `scx_fcp_behavioral`), baselines, and `fcp_frame_bench` |
-| `tools/scx_fcp_bench/` | Synthetic 4-stage VSYNC display pipeline & background contention benchmark (`fcp_frame_bench`) |
-| `tests/jankbench/` | Standalone AOSP `JankBench` (`BM_ID=0..7`, `RUN_COUNT=10`) runner and SQLite analyzer |
-| `tests/uibench/` | Standalone AOSP `UiBenchJankTests` runner, `GfxMonitor`/`PROFILEDATA` extractor, and aggregator |
-| `tests/synthetic/` | Standalone `fcp_frame_bench` runner for host and Android targets |
-| [`artifact/`](artifact/README.md) | End-to-end Artifact Evaluation (AE) reproduction guide and orchestration pipeline (`artifact/pipeline.sh`) |
+- `src/bpf/main.bpf.c`, `src/bpf/intf.h`: BPF `sched_ext` implementation (root
+  admission, token propagation, tier placement).
+- `src/main.rs`, `build.rs`: userspace loader, topology discovery
+  (`libbpf_rs::num_possible_cpus()`), profile builder.
+- `scripts/build_static.sh`: builds static scheduler binaries (`scx_fcp`,
+  `scx_fcp_named`, `scx_fcp_behavioral`), baselines, and `fcp_frame_bench`.
+- `tools/scx_fcp_bench/`: synthetic 4-stage VSYNC display pipeline and
+  background-contention benchmark (`fcp_frame_bench`).
+- `tests/jankbench/`: standalone AOSP `JankBench` (`BM_ID=0..7`, `RUN_COUNT=10`)
+  runner and SQLite analyzer.
+- `tests/uibench/`: standalone AOSP `UiBenchJankTests` runner,
+  `GfxMonitor`/`PROFILEDATA` extractor, and aggregator.
+- `tests/synthetic/`: standalone `fcp_frame_bench` runner for host and Android
+  targets.
+- [`artifact/`](artifact/README.md): end-to-end artifact-evaluation reproduction
+  guide and orchestration pipeline (`artifact/pipeline.sh`).
 
 ## Quick build and test
 
@@ -263,9 +219,9 @@ frame.
 **Does a token live forever?**
 
 No. It expires at the frame budget, and inheritance stops at depth 5. Non-root
-tokens are revoked after 4.0 ms of cumulative service or after a short
-preempted yield below 50 us; frame roots retain their token across preemption
-within the active frame epoch.
+tokens are revoked after 4.0 ms of cumulative service or after a short preempted
+yield below 50 us; frame roots retain their token across preemption within the
+active frame epoch.
 
 **Does the scheduler use thermal debt or burst utilization?**
 

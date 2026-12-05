@@ -43,7 +43,7 @@ Set `SCX_ROOT` in [`artifact/config.env`](config.env), then run from the reposit
 This compiles all five static `scx_fcp` profiles from `src/bpf/main.bpf.c`, the baseline schedulers, `fcp_frame_bench`, and `schbench` into `artifact/build/bin/$PLATFORM/`:
 
 ```text
-artifact/build/bin/x86_64/scx_fcp             (default profile: behavioral + comm/PID roots, ops: fcp)
+artifact/build/bin/x86_64/scx_fcp             (default profile: behavioral roots only, zero-hint, ops: fcp)
 artifact/build/bin/x86_64/scx_fcp_named       (named profile: comm/PID + behavioral roots, ops: fcp_nh)
 artifact/build/bin/x86_64/scx_fcp_behavioral  (zero-hint profile: behavioral roots only, ops: fcp_zh)
 artifact/build/bin/x86_64/scx_fcp_notoken     (ablation profile: root admission w/o token inheritance, ops: fcp_nt)
