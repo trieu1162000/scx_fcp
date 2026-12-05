@@ -57,6 +57,7 @@ PREAMBLE = r"""
 FIGURES = [
     ("fig_mechanism.tex", "mechanism.svg", True),
     ("fig_result.tex", "result.svg", False),
+    ("eval_ablation.tex", "ablation.svg", False),
     ("eval_pipeline.tex", "eval_pipeline.svg", False),
     ("eval_physical.tex", "eval_physical.svg", False),
     ("eval_framemetrics.tex", "eval_framemetrics.svg", False),
@@ -95,18 +96,23 @@ def main() -> None:
         )
         print(f"{source} -> assets/figures/{target}")
 
-    # The standalone bounding box of fig_problem clips the bottom labels.
-    # Crop the typeset figure directly from page 2 of the manuscript instead.
-    # pdftocairo ignores -x/-y/-W/-H for SVG output, so emit a high-DPI PNG.
-    subprocess.run(
-        [
-            "pdftocairo", "-png", "-r", "300", "-f", "2", "-l", "2",
-            "-x", "60", "-y", "300", "-W", "2450", "-H", "680",
-            "-singlefile", str(PAPER / "main.pdf"), str(OUT / "problem"),
-        ],
-        check=True,
-    )
-    print("main.pdf page 2 (figure 1 crop) -> assets/figures/problem.png")
+    # Prefer the paper's 300-dpi figure render; it is already cropped to the
+    # figure bounding box and stays stable when the manuscript paginates.
+    fig1 = PAPER / "figures" / "rendered" / "fig1.png"
+    if fig1.exists():
+        shutil.copyfile(fig1, OUT / "problem.png")
+        print("figures/rendered/fig1.png -> assets/figures/problem.png")
+    else:
+        # Fallback: crop Figure 1 from page 2 of the manuscript.
+        subprocess.run(
+            [
+                "pdftocairo", "-png", "-r", "300", "-f", "2", "-l", "2",
+                "-x", "60", "-y", "300", "-W", "2450", "-H", "680",
+                "-singlefile", str(PAPER / "main.pdf"), str(OUT / "problem"),
+            ],
+            check=True,
+        )
+        print("main.pdf page 2 (figure 1 crop) -> assets/figures/problem.png")
 
 
 if __name__ == "__main__":

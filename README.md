@@ -24,13 +24,12 @@ Open `http://127.0.0.1:8000/`.
 ## Content
 
 - `index.html`: project-page narrative and headline table.
-- `assets/figures/problem.png`: theory/problem figure, cropped from page 2 of
-  the current `main.pdf` (the standalone TikZ bounding box clips its bottom
-  labels).
+- `assets/figures/problem.png`: theory/problem figure, copied from the paper's
+  300-dpi `figures/rendered/fig1.png` (fallback: crop page 2 of `main.pdf`).
 - `assets/figures/mechanism.svg`: method/architecture figure, generated from
   `scx_fcp_paper/figures/fig_mechanism.tex`.
-- `assets/figures/eval_*.svg`, `result.svg`: evaluation figures generated from
-  the current paper TikZ sources.
+- `assets/figures/eval_*.svg`, `result.svg`, `ablation.svg`: evaluation figures
+  generated from the current paper TikZ sources.
 - `assets/scx_fcp_paper.pdf`: current manuscript.
 
 ## Refresh the paper PDF
@@ -46,9 +45,11 @@ cd ~/workspace/scx_fcp_ghpages
 python3 build_figures.py
 ```
 
-`build_figures.py` compiles `fig_mechanism`, `fig_result`, `eval_pipeline`,
-`eval_physical`, and `eval_framemetrics` to SVG with `pdflatex` and
-`pdftocairo`. It also crops Figure 1 directly from page 2 of `main.pdf`.
+`build_figures.py` compiles `fig_mechanism`, `fig_result`, `eval_ablation`,
+`eval_pipeline`, `eval_physical`, and `eval_framemetrics` to SVG with `pdflatex`
+and `pdftocairo`. It copies the paper's 300-dpi Figure 1 render
+(`figures/rendered/fig1.png`) to `problem.png`; if that file is absent, it
+falls back to cropping page 2 of `main.pdf`.
 
 ## Publish
 

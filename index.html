@@ -37,12 +37,12 @@
                         </div>
                         <br>
                         <div class="is-size-5 publication-authors">
-                            <span class="author-block"><sup>1</sup>LG Electronics</span>
+                            <span class="author-block"><sup>1</sup>LG Electronics Development Vietnam, Vietnam</span>
                         </div>
                         <br>
                         <div class="is-size-5 thanks">
                             <span class="author-block">Corresponding author:</span>
-                            <span class="author-block"><a href="mailto:trieu.huynh@lge.com">trieu.huynh@lge.com</a></span>
+                            <span class="author-block"><a href="mailto:trieu2.huynh@lge.com">trieu2.huynh@lge.com</a></span>
                         </div>
                         <div class="column has-text-centered">
                             <div class="publication-links">
@@ -61,10 +61,10 @@
                                     </a>
                                 </span>
                                 <span class="link-block">
-                                    <a href="https://github.com/trieu1162000/scx_fcp_docs" target="_blank"
+                                    <a href="https://github.com/trieu1162000/scx_fcp/tree/fcp-r1.4-docs/docs/r1.4" target="_blank"
                                         class="external-link button is-normal is-rounded is-dark">
                                         <span class="icon"><i class="fas fa-book"></i></span>
-                                        <span>Artifact</span>
+                                        <span>Docs</span>
                                     </a>
                                 </span>
                             </div>
@@ -113,8 +113,9 @@
                             wakeups, mints a frame-budget-bounded token, and propagates it across synchronous IPC and
                             fan-out-capped sequential handoffs. Active token holders are dispatched in stage-slack
                             order onto high-capacity cores without per-CPU local-queue inversion. Across 4&ndash;32
-                            vCPU Cuttlefish and a physical 8-core SA8155P SoC, <b>scx_fcp</b> sustains <b>100.0%</b>
-                            sampled high-capacity residency (vs. <b>0.5%</b> under <b>EEVDF</b>), cuts 32-vCPU
+                            vCPU Cuttlefish and a physical 8-core SA8155P SoC, <b>scx_fcp</b> sustains
+                            <b>99.1&ndash;100.0%</b> sampled high-capacity residency (vs. <b>0.5%</b> under
+                            <b>EEVDF</b>), cuts 32-vCPU
                             asymmetric 90&nbsp;Hz tail latency from <b>18.74 ms</b> to <b>9.05 ms</b>, reduces
                             <b>JankBench</b> mean frame duration by <b>24.0%</b> on Cuttlefish and <b>22.9%</b>
                             (<i>p</i><sub>50</sub> speedup <b>4.20&times;</b>) on SA8155P, and lowers physical
@@ -230,7 +231,7 @@
                     <p class="is-size-7 has-text-centered">
                         Multi-core scaling on the 90&nbsp;Hz four-stage pipeline: asymmetric and symmetric per-run
                         <i>p</i><sub>99</sub>, sampled big-core residency, and asymmetric jank. <b>scx_fcp</b> holds
-                        8.18/8.05/8.01/9.05&nbsp;ms asymmetric <i>p</i><sub>99</sub> with 99.2&ndash;100.0% residency,
+                        8.18/8.05/8.01/9.05&nbsp;ms asymmetric <i>p</i><sub>99</sub> with 99.1&ndash;100.0% residency,
                         while <b>EEVDF</b> collapses from 37.0% to 0.5% residency and reaches 18.74&nbsp;ms.
                     </p>
 
@@ -249,18 +250,29 @@
                         1.66&nbsp;ms, while ProxyExec cannot cross idle Binder worker pools.
                     </p>
 
-                    <img src="assets/figures/result.svg?v=20261204" alt="JankBench and mechanism ablation" width="100%">
+                    <img src="assets/figures/result.svg?v=20261205" alt="Contended AOSP JankBench and UiBench latency" width="100%">
                     <p class="is-size-7 has-text-centered">
-                        (a) Pooled 8-test JankBench on 32-vCPU asymmetric Cuttlefish. (b) Mechanism ablation:
-                        removing token propagation inflates symmetric <i>p</i><sub>95</sub> from 4.85 to 10.52&nbsp;ms;
-                        removing the fan-out cap raises SA8155P fling <i>p</i><sub>99</sub> from 7.44 to
-                        10.60&nbsp;ms; static <b>+OS-Hints</b> degrades both platforms.
+                        Contended AOSP <b>JankBench</b> and <b>UiBench</b> latency across SA8155P and 32-vCPU
+                        Asymmetric/Symmetric Cuttlefish. <b>scx_fcp</b> cuts pooled JankBench mean from
+                        4.64&nbsp;ms to 3.53&nbsp;ms on CF-32 Asym and from 15.61&nbsp;ms to 12.04&nbsp;ms on
+                        SA8155P; SA8155P UiBench <i>p</i><sub>99</sub> falls from 24.58&nbsp;ms to 12.08&nbsp;ms.
+                    </p>
+
+                    <img src="assets/figures/ablation.svg?v=20261205" alt="Component ablation" width="100%">
+                    <p class="is-size-7 has-text-centered">
+                        Component ablation across 32-vCPU Cuttlefish and SA8155P on pooled JankBench and
+                        interactive flings. Removing token inheritance inflates CF-32 pooled
+                        <i>p</i><sub>95</sub> from 4.85 to 10.52&nbsp;ms; disabling the fan-out cap raises SA8155P
+                        fling <i>p</i><sub>99</sub> from 7.44 to 10.60&nbsp;ms; static root pinning degrades both
+                        platforms. The CF-32 fling <i>p</i><sub>99</sub> includes an isolated root-lock warmup
+                        frame.
                     </p>
 
                     <div class="content has-text-justified">
                         <p>
-                            <b>Overhead and guardrails.</b> eBPF cost is 1,321&ndash;1,746&nbsp;ns per callback on
-                            Cuttlefish and 806&ndash;820&nbsp;ns on SA8155P, or 0.24&ndash;0.39&nbsp;ms per frame.
+                            <b>Overhead and guardrails.</b> eBPF cost is 1.3&ndash;1.7&nbsp;&micro;s per callback on
+                            Cuttlefish (5.2&ndash;7.6&nbsp;ms/frame summed across cores, 0.16&ndash;0.24&nbsp;ms/core/frame)
+                            and 806&ndash;820&nbsp;ns per callback on SA8155P.
                             During 45&nbsp;s of contended Settings scrolling, <b>scx_fcp</b> holds 60.0&nbsp;FPS with
                             0.13% jank (vs. 0.22% CFS) and does not inflate Prime DVFS residency or SoC temperature.
                             At 100% background load it sustains 99.4&ndash;100.0% big-core residency with
