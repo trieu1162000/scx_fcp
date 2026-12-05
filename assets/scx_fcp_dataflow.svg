@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 592" width="1280" height="592" font-family="'Linux Libertine', Libertine, 'Times New Roman', Times, serif">
+  <title>scx_fcp dataflow: one frame through the VSYNC budget</title>
+  <style>
+    .bg { fill: #ffffff; }
+    .title { fill: #111827; font-size: 20px; font-weight: 700; }
+    .sub { fill: #4b5563; font-size: 12px; font-style: italic; }
+    .lbl { fill: #374151; font-size: 11px; }
+    .rim-lbl { fill: #8b3a3a; font-size: 12px; font-weight: 700; letter-spacing: .03em; }
+    .legend { fill: #374151; font-size: 11px; }
+    .box-t { fill: #111827; font-size: 14px; font-weight: 700; }
+    .box-s { fill: #374151; font-size: 11px; font-style: italic; }
+    .box-xs { fill: #4b5563; font-size: 9px; font-style: italic; }
+    .flow { fill: none; stroke-width: 1.4; stroke-dasharray: 5 4; animation: dash 1.1s linear infinite; }
+    .flow.slow { animation-duration: 1.8s; }
+    .flow.thick { stroke-width: 2.6; stroke-dasharray: 8 5; animation-name: dash-thick; animation-duration: 1.1s; }
+    .tok { stroke: #5b6b8c; } .img { stroke: #2f6f6a; } .mem { stroke: #8a6a3f; }
+    .clu { stroke: #4b5563; } .tel { stroke: #6b7280; }
+    @keyframes dash { to { stroke-dashoffset: -9; } }
+    @keyframes dash-thick { to { stroke-dashoffset: -13; } }
+    .node { stroke: #4b5563; stroke-width: 1.2; }
+    .packet { opacity: 0; animation: packet 2.4s ease-in-out infinite; }
+    @keyframes packet { 0%, 100% { opacity: 0; } 10%, 90% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .flow { animation: none; }
+      .packet { display: none; }
+    }
+  </style>
+  <defs>
+    <marker id="a-ind" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#5b6b8c"/></marker>
+    <marker id="a-teal" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2f6f6a"/></marker>
+    <marker id="a-amber" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#8a6a3f"/></marker>
+    <marker id="a-slate" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#4b5563"/></marker>
+    <marker id="a-gray" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#6b7280"/></marker>
+  </defs>
+
+  <rect class="bg" width="1280" height="592" fill="#ffffff"/>
+
+  <g transform="translate(0,-48)">
+
+  <!-- frame DAG -->
+  <g>
+    <rect class="node" x="60" y="88" width="150" height="58" rx="8" fill="#eef2f7"/>
+    <text class="box-t" x="135" y="122" text-anchor="middle">1 · UIThread</text>
+    <text class="box-s" x="135" y="138" text-anchor="middle">VSYNC root</text>
+
+    <rect class="node" x="240" y="88" width="150" height="58" rx="8" fill="#eef2f7"/>
+    <text class="box-t" x="315" y="122" text-anchor="middle">2 · RenderThread</text>
+    <text class="box-s" x="315" y="138" text-anchor="middle">record + draw</text>
+
+    <rect class="node" x="420" y="88" width="150" height="58" rx="8" fill="#eef2f7"/>
+    <text class="box-t" x="495" y="122" text-anchor="middle">3 · Binder / SF</text>
+    <text class="box-s" x="495" y="138" text-anchor="middle">composite</text>
+
+    <rect class="node" x="600" y="88" width="150" height="58" rx="8" fill="#eef2f7"/>
+    <text class="box-t" x="675" y="122" text-anchor="middle">4 · HWC</text>
+    <text class="box-s" x="675" y="138" text-anchor="middle">scanout</text>
+  </g>
+
+  <path class="flow tok" d="M210,117 H240" marker-end="url(#a-ind)"/>
+  <path class="flow tok" d="M390,117 H420" marker-end="url(#a-ind)"/>
+  <path class="flow tok" d="M570,117 H600" marker-end="url(#a-ind)"/>
+
+  <!-- guarded budget -->
+  <rect x="40" y="190" width="760" height="320" rx="12" fill="#fbf3f3" stroke="#8b3a3a" stroke-width="1.6"/>
+  <text class="rim-lbl" x="60" y="214">VSYNC BUDGET · 5.56–16.67 ms</text>
+
+  <path class="flow img" d="M675,146 V225 H145 V250" marker-end="url(#a-teal)"/>
+  <text class="lbl" x="300" y="238">VSYNC</text>
+
+  <!-- kernel mechanisms -->
+  <g>
+    <rect class="node" x="70" y="250" width="150" height="80" rx="8" fill="#f6e7e7"/>
+    <text class="box-t" x="145" y="280" text-anchor="middle">5 · Root admission</text>
+    <text class="box-s" x="145" y="300" text-anchor="middle">DAG source</text>
+
+    <rect class="node" x="250" y="250" width="150" height="80" rx="8" fill="#e4f0ee"/>
+    <text class="box-t" x="325" y="280" text-anchor="middle">6 · Token</text>
+    <text class="box-s" x="325" y="300" text-anchor="middle">bounded inheritance</text>
+
+    <rect class="node" x="430" y="250" width="150" height="80" rx="8" fill="#f7efe3"/>
+    <text class="box-t" x="505" y="280" text-anchor="middle">7 · Slack ordering</text>
+    <text class="box-s" x="505" y="300" text-anchor="middle">deadline</text>
+
+    <path d="M620,272 a70,10 0 0 1 140,0 v44 a70,10 0 0 1 -140,0 z" fill="#f7efe3" stroke="#8a6a3f" stroke-width="1.2"/>
+    <ellipse cx="690" cy="272" rx="70" ry="10" fill="#e8d7bd" stroke="#8a6a3f" stroke-width="1.2"/>
+    <text class="box-t" x="690" y="298" text-anchor="middle">Critical</text>
+    <text class="box-xs" x="690" y="312" text-anchor="middle">token holders</text>
+  </g>
+
+  <path class="flow img" d="M325,330 V380 H500 V400" marker-end="url(#a-teal)"/>
+  <path class="flow img slow" d="M325,330 V380 H690 V400" marker-end="url(#a-teal)"/>
+
+  <g>
+    <path d="M430,410 a70,10 0 0 1 140,0 v36 a70,10 0 0 1 -140,0 z" fill="#f7efe3" stroke="#8a6a3f" stroke-width="1.2"/>
+    <ellipse cx="500" cy="410" rx="70" ry="10" fill="#e8d7bd" stroke="#8a6a3f" stroke-width="1.2"/>
+    <text class="box-t" x="500" y="430" text-anchor="middle">Interactive</text>
+    <text class="box-xs" x="500" y="444" text-anchor="middle">short bursts</text>
+
+    <path d="M620,410 a70,10 0 0 1 140,0 v36 a70,10 0 0 1 -140,0 z" fill="#f7efe3" stroke="#8a6a3f" stroke-width="1.2"/>
+    <ellipse cx="690" cy="410" rx="70" ry="10" fill="#e8d7bd" stroke="#8a6a3f" stroke-width="1.2"/>
+    <text class="box-t" x="690" y="430" text-anchor="middle">Background</text>
+    <text class="box-xs" x="690" y="444" text-anchor="middle">compute-bound</text>
+  </g>
+
+  <path class="flow thick img" d="M220,290 H250" marker-end="url(#a-teal)"/>
+  <path class="flow thick img" d="M400,290 H430" marker-end="url(#a-teal)"/>
+  <path class="flow thick mem" d="M580,290 H620" marker-end="url(#a-amber)"/>
+
+  <!-- cluster steering -->
+  <g>
+    <rect class="node" x="850" y="250" width="150" height="70" rx="8" fill="#e8eaed"/>
+    <text class="box-t" x="925" y="288" text-anchor="middle">big / Prime</text>
+    <text class="box-s" x="925" y="304" text-anchor="middle">idle / preempt</text>
+
+    <rect class="node" x="850" y="400" width="150" height="60" rx="8" fill="#e8eaed"/>
+    <text class="box-t" x="925" y="434" text-anchor="middle">LITTLE</text>
+    <text class="box-s" x="925" y="448" text-anchor="middle">background</text>
+
+    <rect class="node" x="1040" y="320" width="150" height="70" rx="8" fill="#e8eaed"/>
+    <text class="box-t" x="1115" y="348" text-anchor="middle">8 · Dispatch</text>
+    <text class="box-s" x="1115" y="366" text-anchor="middle">critical first</text>
+
+    <rect x="1040" y="500" width="150" height="50" rx="8" fill="#f1f3f5" stroke="#6b7280" stroke-width="1.2"/>
+    <text class="box-t" x="1115" y="528" text-anchor="middle">Telemetry</text>
+    <text class="box-xs" x="1115" y="542" text-anchor="middle">counters</text>
+  </g>
+
+  <path class="flow thick mem" d="M760,292 H850" marker-end="url(#a-amber)"/>
+  <path class="flow img" d="M500,450 V480 H820 V320 H850" marker-end="url(#a-teal)"/>
+  <path class="flow img slow" d="M570,425 H600 V465 H790 V425 H850" marker-end="url(#a-teal)"/>
+  <path class="flow img" d="M760,425 H850" marker-end="url(#a-teal)"/>
+  <path class="flow thick clu" d="M1000,285 H1020 V355 H1040" marker-end="url(#a-slate)"/>
+  <path class="flow clu" d="M1000,430 H1020 V355 H1040" marker-end="url(#a-slate)"/>
+  <path class="flow tel" d="M1115,390 V500" marker-end="url(#a-gray)"/>
+
+  <!-- packets -->
+  <g class="packet">
+    <circle r="4.5" fill="#dbe3ef" stroke="#5b6b8c" stroke-width="1.5">
+      <animateMotion dur="3.2s" repeatCount="indefinite" path="M60,117 H750"/>
+    </circle>
+    <circle r="4" fill="#d8ece8" stroke="#2f6f6a" stroke-width="1.5">
+      <animateMotion dur="2.4s" repeatCount="indefinite" path="M675,146 V225 H145 V250"/>
+    </circle>
+    <circle r="4.5" fill="#d8ece8" stroke="#2f6f6a" stroke-width="1.5">
+      <animateMotion dur="2.4s" repeatCount="indefinite" path="M145,290 H760"/>
+    </circle>
+    <circle r="4" fill="#d8ece8" stroke="#2f6f6a" stroke-width="1.5">
+      <animateMotion dur="2.0s" repeatCount="indefinite" path="M325,330 V380 H690 V400"/>
+    </circle>
+    <circle r="4" fill="#efe2cc" stroke="#8a6a3f" stroke-width="1.5">
+      <animateMotion dur="2.0s" repeatCount="indefinite" path="M760,292 H850 V285 H1000 V355 H1040"/>
+    </circle>
+    <circle r="3.5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5">
+      <animateMotion dur="2.0s" repeatCount="indefinite" path="M1115,390 V500"/>
+    </circle>
+  </g>
+
+  <!-- legend -->
+  <g transform="translate(40,600)">
+    <rect width="14" height="14" rx="3" fill="#eef2f7" stroke="#4b5563" stroke-width="1.2"/><text class="legend" x="20" y="12">frame DAG</text>
+    <rect x="150" width="14" height="14" rx="3" fill="#f6e7e7" stroke="#8b3a3a" stroke-width="1.2"/><text class="legend" x="170" y="12">admission</text>
+    <rect x="300" width="14" height="14" rx="3" fill="#e4f0ee" stroke="#2f6f6a" stroke-width="1.2"/><text class="legend" x="320" y="12">token</text>
+    <rect x="430" width="14" height="14" rx="3" fill="#f7efe3" stroke="#8a6a3f" stroke-width="1.2"/><text class="legend" x="450" y="12">queue</text>
+    <rect x="560" width="14" height="14" rx="3" fill="#e8eaed" stroke="#4b5563" stroke-width="1.2"/><text class="legend" x="580" y="12">cluster</text>
+    <rect x="690" width="14" height="14" rx="3" fill="none" stroke="#8b3a3a" stroke-width="2" stroke-dasharray="4 2"/><text class="legend" x="710" y="12">VSYNC budget</text>
+  </g>
+  </g>
+
+</svg>
