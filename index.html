@@ -78,7 +78,7 @@
     <section class="hero teaser">
         <div class="container is-max-desktop">
             <div class="content has-text-centered">
-                <img src="assets/figures/problem.png?v=20261205" alt="Cross-process frame chain vs per-task scheduler state"
+                <img src="assets/figures/problem.png?v=20261206" alt="Cross-process frame chain vs per-task scheduler state"
                     width="100%" />
                 <p class="is-size-6">
                     A display frame is a cross-process DAG (<b>UIThread</b> &rarr; <b>RenderThread</b> &rarr;
@@ -140,7 +140,7 @@
                             <code>sched_ext</code> wakeup path and three stratified dispatch queues.
                         </p>
                     </div>
-                    <img id="model" width="100%" src="assets/figures/mechanism.svg?v=20261205"
+                    <img id="model" width="100%" src="assets/figures/mechanism.svg?v=20261206"
                         alt="Architecture of scx_fcp bounded frame-context token propagation">
                     <p class="is-size-7 has-text-centered">
                         <b>scx_fcp</b> architecture: behavioral root admission, bounded causal token inheritance, and
@@ -226,7 +226,7 @@
                         </table>
                     </div>
 
-                    <img src="assets/figures/eval_pipeline.svg?v=20261205" alt="Multi-core scaling across 4, 8, 16, and 32 vCPUs"
+                    <img src="assets/figures/eval_pipeline.svg?v=20261206" alt="Multi-core scaling across 4, 8, 16, and 32 vCPUs"
                         width="100%">
                     <p class="is-size-7 has-text-centered">
                         Multi-core scaling on the 90&nbsp;Hz four-stage pipeline: asymmetric and symmetric per-run
@@ -235,7 +235,7 @@
                         while <b>EEVDF</b> collapses from 37.0% to 0.5% residency and reaches 18.74&nbsp;ms.
                     </p>
 
-                    <img src="assets/figures/eval_physical.svg?v=20261205" alt="Physical SA8155P evaluation" width="100%">
+                    <img src="assets/figures/eval_physical.svg?v=20261206" alt="Physical SA8155P evaluation" width="100%">
                     <p class="is-size-7 has-text-centered">
                         Physical SA8155P: 60/90/120&nbsp;Hz pipeline <i>p</i><sub>99</sub>, 90&nbsp;Hz tri-cluster
                         stage residency, and contended AOSP suites. <b>scx_fcp</b> puts 99.8% of 90&nbsp;Hz critical
@@ -243,14 +243,14 @@
                         to 7.51&nbsp;ms.
                     </p>
 
-                    <img src="assets/figures/eval_framemetrics.svg?v=20261205" alt="FrameMetrics stage p95 breakdown" width="100%">
+                    <img src="assets/figures/eval_framemetrics.svg?v=20261206" alt="FrameMetrics stage p95 breakdown" width="100%">
                     <p class="is-size-7 has-text-centered">
                         FrameMetrics stage attribution on 32-vCPU Cuttlefish. <b>scx_fcp</b> cuts Swap Buffers
                         <i>p</i><sub>95</sub> from 6.62&ndash;6.75&nbsp;ms to 2.93&nbsp;ms and Command Issue to
                         1.66&nbsp;ms, while ProxyExec cannot cross idle Binder worker pools.
                     </p>
 
-                    <img src="assets/figures/result.svg?v=20261205" alt="Contended AOSP JankBench and UiBench latency" width="100%">
+                    <img src="assets/figures/result.svg?v=20261206" alt="Contended AOSP JankBench and UiBench latency" width="100%">
                     <p class="is-size-7 has-text-centered">
                         Contended AOSP <b>JankBench</b> and <b>UiBench</b> latency across SA8155P and 32-vCPU
                         Asymmetric/Symmetric Cuttlefish. <b>scx_fcp</b> cuts pooled JankBench mean from
@@ -258,7 +258,7 @@
                         SA8155P; SA8155P UiBench <i>p</i><sub>99</sub> falls from 24.58&nbsp;ms to 12.08&nbsp;ms.
                     </p>
 
-                    <img src="assets/figures/ablation.svg?v=20261205" alt="Component ablation" width="100%">
+                    <img src="assets/figures/ablation.svg?v=20261206" alt="Component ablation" width="100%">
                     <p class="is-size-7 has-text-centered">
                         Component ablation across 32-vCPU Cuttlefish and SA8155P on pooled JankBench and
                         interactive flings. Removing token inheritance inflates CF-32 pooled
