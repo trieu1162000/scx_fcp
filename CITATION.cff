@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this scheduler or evaluation artifact, cite this project."
+title: "scx_fcp: Bounded Frame-Context Token Propagation for Heterogeneous Android UI Pipelines in sched_ext"
+type: software
+authors:
+  - name: "scx_fcp contributors"
+year: 2026
+license: "GPL-2.0-only"
+repository-code: "https://github.com/trieu1162000/scx_fcp"
+abstract: >-
+  Loadable Linux sched_ext scheduler that recovers end-to-end Android display
+  frame criticality via DAG-source behavioral root admission, fan-out-capped
+  token inheritance, and inversion-free slack-ordered dispatch.
+keywords:
+  - sched_ext
+  - eBPF
+  - Linux scheduler
+  - Android
+  - JankBench
+  - UiBench
