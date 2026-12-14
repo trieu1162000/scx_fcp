@@ -53,7 +53,7 @@ background work, whereas LITTLE cores isolate background execution.
 _Animated dataflow: one frame through root admission, bounded token inheritance,
 and slack-ordered dispatch. The red boundary marks the VSYNC budget._
 
-The mechanisms are deliberately lightweight: admission uses only wakeup behavior
+The mechanisms are lightweight: admission uses only wakeup behavior
 and causal structure; the token is bounded in time and depth; and dispatch uses
 remaining frame slack and CPU capacity. No app instrumentation, framework hook,
 or per-task PELT model is required.
@@ -232,3 +232,40 @@ class, and idle state.
 
 Use `--frame-pids TID` with the `named` (or `oracle`) build. The `default` and
 `zero-hint` builds accept behavioral admission only.
+
+## Scope and limitations
+
+**Dynamic refresh rates and decoupled queues.** `scx_fcp` adapts
+`B_frame` online across 60–180 Hz from each root's period EWMA; ultra-low
+LTPO idle refresh rates (1–24 Hz) remain future work. The policy tracks
+synchronous wakeups (`SCX_WAKE_SYNC`) and one sequential same-TGID handoff
+per burst, so decoupled asynchronous rings and GPU-bound backpressure (such as
+SA8155P `Overdraw`) can still miss frame budgets.
+
+**Service caps and slice trade-offs.** The `B_srv = 4.0 ms` service lease and
+`N_fanout = 1` fan-out cap demote heavy CPU texture uploads (`Bitmap Upload`)
+and parallel decode pools to Tier 1 to protect `SurfaceFlinger`, which raises
+weighted `UiBench` `p99` on 32-vCPU Asymmetric Cuttlefish relative to
+`scx_lavd` (15.16 vs. 10.83 ms). Sub-millisecond background slices
+(`0.5 ms`) trade 4.2–8.7% multi-core batch throughput (SHA-256) for UI
+preemption latency, and behavioral admission requires a two-frame promotion
+lock (`S_prom = 2`) before minting tokens on new threads.
+
+**Measurement envelope.** Multi-minute rail-level battery power and smartphone
+DynamIQ SoC evaluation remain future work; hardware guardrails cover 45 s
+contended runs on Qualcomm SA8155P (`cpu_capacity` discovery at attach time
+requires no hardcoded core map).
+
+## Citation
+
+If you use this scheduler or evaluation harness, cite [`CITATION.cff`](CITATION.cff)
+or use:
+
+```bibtex
+@software{scx_fcp2026,
+  title  = {scx\_fcp: Bounded Frame-Context Token Propagation for Heterogeneous Android UI Pipelines in sched\_ext},
+  author = {{scx\_fcp contributors}},
+  year   = {2026},
+  url    = {https://github.com/trieu1162000/scx_fcp}
+}
+```
