@@ -1,10 +1,14 @@
 # Build pipeline
 
-This document builds everything required to reproduce `scx_fcp` on Cuttlefish:
+This guide builds the scheduler, benchmarks, and workload APKs for Cuttlefish
+(`x86_64`) and the SA8155P board (`arm64`):
 
-1. the unified `scx_fcp` scheduler (`scx_fcp`, `scx_fcp_named`, `scx_fcp_behavioral`) and `sched_ext` baselines (`scx_lavd`, `scx_p2dq`);
-2. the synthetic 4-stage frame pipeline benchmark (`fcp_frame_bench`);
-3. AOSP `JankBench` and AOSP `UiBench` / `UiBenchJankTests` workload APKs (via either an AOSP tree or standalone Android SDK + JDK + Gradle).
+1. the `scx_fcp` profiles (`scx_fcp`, `scx_fcp_named`, `scx_fcp_behavioral`,
+   `scx_fcp_notoken`, `scx_fcp_nofanout`) and SOTA `sched_ext` baselines
+   (`scx_lavd`, `scx_p2dq`).
+2. the synthetic 4-stage frame pipeline benchmark (`fcp_frame_bench`).
+3. AOSP `JankBench` and AOSP `UiBench` / `UiBenchJankTests` workload APKs, using
+   either an AOSP tree or a standalone Android SDK with JDK and Gradle.
 
 ## 1. Host prerequisites
 
@@ -28,7 +32,7 @@ Set `ANDROID_HOME`, `JAVA_HOME`, and `AOSP_TESTS` in [`artifact/config.env`](con
 For Cuttlefish host packages and KVM/vhost permissions, follow
 [`SETUP.md` §0](SETUP.md#0-host-cuttlefish-packages-and-kvm--vhost-permissions).
 The `cuttlefish-base` / `cuttlefish-user` packages are not in the Ubuntu
-archive; `SETUP.md` shows the Google Artifact Registry setup.
+archive. `SETUP.md` shows the Google Artifact Registry setup.
 
 ## 2. Scheduler and synthetic benchmark
 
@@ -70,7 +74,11 @@ source artifact/sa8155.env
 ./artifact/pipeline.sh build
 ```
 
-`ARM64_LIBS` defaults to `$HOME/opt/arm64-libs`. Install host packages `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross` for the cross linker and sysroot. The build requires `libelf.a`, `libz.a`, and `libzstd.a` under `$ARM64_LIBS/lib`; it adds that directory to the Rust linker search path and links `libzstd.a`. Do not install host `libelf-dev:arm64` just for this build.
+`ARM64_LIBS` defaults to `$HOME/opt/arm64-libs`. Install
+`gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross` for the cross linker and
+sysroot. The build requires `libelf.a`, `libz.a`, and `libzstd.a` under
+`$ARM64_LIBS/lib`. It adds that directory to the Rust linker search path and
+links `libzstd.a`. Do not install host `libelf-dev:arm64` for this build.
 
 The default ARM64 build stages `scx_fcp`, `scx_fcp_behavioral`, `scx_fcp_notoken`, `scx_fcp_nofanout`, `scx_lavd` (from `scx_lavd_k61`), `scx_p2dq` (from `scx_p2dq_k61`), `fcp_frame_bench`, and `schbench` in `artifact/build/bin/arm64/`. Set `BUILD_BASELINES=0` to skip rebuilding baselines.
 
@@ -172,17 +180,21 @@ cp -f janktests/build/outputs/apk/debug/janktests-debug.apk \
 
 ## 5. Expected build artifacts
 
-Before launching the matrix, verify:
+`build_static.sh` stages binaries under `artifact/build/bin/$PLATFORM/`, where
+`PLATFORM` is `x86_64` or `arm64`. Verify the files for the platform under
+test.
 
 ```text
-artifact/build/bin/scx_fcp
-artifact/build/bin/scx_fcp_named
-artifact/build/bin/scx_fcp_behavioral
-artifact/build/bin/fcp_frame_bench
-artifact/build/bin/schbench
-artifact/build/bin/scx_lavd
-artifact/build/bin/scx_p2dq
-artifact/workloads/JankBench-platform-signed.apk
-artifact/workloads/UiBench-app-debug.apk
-artifact/workloads/UiBenchJankTests-debug.apk
+artifact/build/bin/<platform>/scx_fcp
+artifact/build/bin/<platform>/scx_fcp_named
+artifact/build/bin/<platform>/scx_fcp_behavioral
+artifact/build/bin/<platform>/scx_fcp_notoken
+artifact/build/bin/<platform>/scx_fcp_nofanout
+artifact/build/bin/<platform>/scx_lavd
+artifact/build/bin/<platform>/scx_p2dq
+artifact/build/bin/<platform>/fcp_frame_bench
+artifact/build/bin/<platform>/schbench
+artifact/workloads/<platform>/JankBench-platform-signed.apk
+artifact/workloads/<platform>/UiBench-app-debug.apk
+artifact/workloads/<platform>/UiBenchJankTests-debug.apk
 ```

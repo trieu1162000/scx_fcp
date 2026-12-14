@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Unified campaign analyzer and statistical forensic auditor for scx_fcp.
+"""Campaign analyzer for scx_fcp.
 
-Reads raw per-run SQLite databases (BenchmarkResults.db), UiBench GfxMonitor logs
-(instrument.txt), fcp_frame_bench / schbench JSONs, and struct_ops fdinfo overhead
-records, verifies statistical invariants (percentile ordering, non-synthetic variance,
-exact frame counts), and emits clean summary JSONs for paper figure/table generation.
+Reads per-run SQLite databases, UiBench GfxMonitor logs, fcp_frame_bench and
+schbench JSON, and struct_ops fdinfo records. It checks percentile ordering,
+variance, and frame counts, then writes campaign_summary.json.
 """
 from __future__ import annotations
 

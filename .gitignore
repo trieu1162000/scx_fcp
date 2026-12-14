@@ -1,0 +1,16 @@
+# Build output
+/target/
+/build/
+
+# Python and editor debris
+__pycache__/
+*.py[cod]
+*.o
+*.skel.h
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Temporary patches
+*.patch*
