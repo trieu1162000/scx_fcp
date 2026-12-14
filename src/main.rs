@@ -338,14 +338,14 @@ fn main() -> Result<()> {
                 /* Cumulative since attach; see README "Telemetry" for field semantics. */
                 info!(
                     "[scx_fcp] tiers: critical={} interactive={} background={}",
-                    bss.stat_crit_dispatches,
-                    bss.stat_intr_dispatches,
-                    bss.stat_bg_dispatches,
+                    bss.stat_crit_enqueues,
+                    bss.stat_intr_enqueues,
+                    bss.stat_bg_enqueues,
                 );
                 info!(
                     "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} starvation_rescues={}",
-                    bss.stat_big_core_placements,
-                    bss.stat_little_core_placements,
+                    bss.stat_big_core_selections,
+                    bss.stat_little_core_selections,
                     bss.stat_preempt_kicks,
                     bss.stat_starvation_rescues,
                 );
@@ -375,11 +375,11 @@ fn main() -> Result<()> {
                     "[scx_fcp] first_big: hits={} misses={} depth_counts=[1:{} 2:{} 3:{} 4:{} 5:{}]",
                     bss.stat_first_big_hits,
                     bss.stat_first_big_misses,
+                    bss.stat_depth_hist[0],
                     bss.stat_depth_hist[1],
                     bss.stat_depth_hist[2],
                     bss.stat_depth_hist[3],
                     bss.stat_depth_hist[4],
-                    bss.stat_depth_hist[5],
                 );
                 info!(
                     "[scx_fcp] tuning: cooldown_blocks={} fanout_rejected={} tgid_window_rejected={}",
@@ -394,14 +394,15 @@ fn main() -> Result<()> {
                     bss.stat_enq_preempt_kicks,
                     bss.stat_enq_no_target,
                 );
-                let avg_budget_ms = if bss.stat_root_budget_uses > 0 {
-                    (bss.stat_root_budget_sum_ns / bss.stat_root_budget_uses) as f64 / 1_000_000.0
+                let avg_budget_ms = if bss.stat_fcp_tokens_issued > 0 {
+                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64
+                        / 1_000_000.0
                 } else {
                     0.0
                 };
                 info!(
                     "[scx_fcp] ltpo: root_budget_uses={} avg_budget_ms={:.3}",
-                    bss.stat_root_budget_uses,
+                    bss.stat_fcp_tokens_issued,
                     avg_budget_ms,
                 );
             }

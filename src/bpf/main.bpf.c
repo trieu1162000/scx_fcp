@@ -36,14 +36,14 @@ const volatile u8 big_cpu_ids[MAX_CPUS];
 volatile u64 vtime_now;
 
 /* Global statistics counters. The performance build is counters only. */
-volatile u64 stat_crit_dispatches;
-volatile u64 stat_intr_dispatches;
-volatile u64 stat_bg_dispatches;
+volatile u64 stat_crit_enqueues;
+volatile u64 stat_intr_enqueues;
+volatile u64 stat_bg_enqueues;
 volatile u64 stat_fcp_tokens_issued;
 volatile u64 stat_fcp_tokens_inherited;
 volatile u64 stat_preempt_kicks;
-volatile u64 stat_big_core_placements;
-volatile u64 stat_little_core_placements;
+volatile u64 stat_big_core_selections;
+volatile u64 stat_little_core_selections;
 volatile u64 stat_starvation_rescues;
 
 volatile u64 stat_root_src_behavior;
@@ -55,7 +55,6 @@ volatile u64 stat_root_downstream_suppressed;
 
 volatile u64 stat_token_select_calls;
 volatile u64 stat_edges_eligible;
-volatile u64 stat_edges_inherited;
 volatile u64 stat_edges_sync_flag;
 volatile u64 stat_edges_same_tgid;
 volatile u64 stat_edges_async_rejected;
@@ -64,7 +63,7 @@ volatile u64 stat_token_revocations;
 volatile u64 stat_token_expiry;
 volatile u64 stat_first_big_hits;
 volatile u64 stat_first_big_misses;
-volatile u64 stat_depth_hist[MAX_FCP_DEPTH + 1];
+volatile u64 stat_depth_hist[MAX_FCP_DEPTH];
 
 /* Tuning counters. They are zero when the corresponding policy is inactive. */
 volatile u64 stat_root_cooldown_blocks;
@@ -74,7 +73,6 @@ volatile u64 stat_enq_pick_calls;
 volatile u64 stat_enq_idle_kicks;
 volatile u64 stat_enq_preempt_kicks;
 volatile u64 stat_enq_no_target;
-volatile u64 stat_root_budget_uses;
 volatile u64 stat_root_budget_sum_ns;
 
 /*
@@ -280,29 +278,22 @@ static __always_inline bool fcp_token_active(const struct fcp_task_ctx *tctx,
 
 static __always_inline void fcp_depth_hist_inc(u32 depth)
 {
-	/*
-	 * Depth 0 is a root, not an inherited edge. Bucket 0 is reserved so
-	 * the histogram index matches the depth value; callers only record
-	 * successful inheritances at depths 1..MAX_FCP_DEPTH.
-	 */
+	/* Record successful inheritances at depths 1..MAX_FCP_DEPTH. */
 	switch (depth) {
-	case 0:
+	case 1:
 		STAT_INC(stat_depth_hist[0]);
 		break;
-	case 1:
+	case 2:
 		STAT_INC(stat_depth_hist[1]);
 		break;
-	case 2:
+	case 3:
 		STAT_INC(stat_depth_hist[2]);
 		break;
-	case 3:
+	case 4:
 		STAT_INC(stat_depth_hist[3]);
 		break;
-	case 4:
-		STAT_INC(stat_depth_hist[4]);
-		break;
 	case MAX_FCP_DEPTH:
-		STAT_INC(stat_depth_hist[MAX_FCP_DEPTH]);
+		STAT_INC(stat_depth_hist[MAX_FCP_DEPTH - 1]);
 		break;
 	default:
 		break;
@@ -671,7 +662,6 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	tctx->first_big_checked = 0;
 	tctx->fcp_deadline_ns = compute_fcp_deadline(tctx, now);
 	STAT_INC(stat_fcp_tokens_inherited);
-	STAT_INC(stat_edges_inherited);
 	fcp_depth_hist_inc(new_depth);
 }
 
@@ -698,7 +688,6 @@ static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
 
 	tctx->frame_start_ns = now;
 	tctx->token_expire_ns = now + budget;
-	STAT_INC(stat_root_budget_uses);
 	STAT_ADD(stat_root_budget_sum_ns, budget);
 	tctx->fcp_depth = 0;
 	tctx->token_service_ns = 0;
@@ -1058,14 +1047,14 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 
 	if (target_cpu >= 0 && target_cpu < MAX_CPUS) {
 		if (cpu_is_big(target_cpu))
-			STAT_INC(stat_big_core_placements);
+			STAT_INC(stat_big_core_selections);
 		else
-			STAT_INC(stat_little_core_placements);
+			STAT_INC(stat_little_core_selections);
 	}
 
 	if (allow_local && direct_idle) {
 		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice_crit_ns, 0);
-		STAT_INC(stat_crit_dispatches);
+		STAT_INC(stat_crit_enqueues);
 		return target_cpu;
 	}
 
@@ -1106,7 +1095,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 			vtime = vtime_now;
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice,
 					 vtime, enq_flags);
-		STAT_INC(stat_bg_dispatches);
+		STAT_INC(stat_bg_enqueues);
 		if (enq_flags & SCX_ENQ_WAKEUP) {
 			s32 tcpu = scx_bpf_task_cpu(p);
 
@@ -1130,7 +1119,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 			dl += slice_crit_ns;
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_CRITICAL, slice_crit_ns,
 					 dl, enq_flags);
-		STAT_INC(stat_crit_dispatches);
+		STAT_INC(stat_crit_enqueues);
 
 		if (preempt_on_crit_wakeup && (enq_flags & SCX_ENQ_WAKEUP)) {
 			if (target_cpu >= 0 && target_cpu < MAX_CPUS &&
@@ -1187,7 +1176,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_INTERACTIVE,
 					 slice_intr_ns, vtime,
 					 enq_flags);
-		STAT_INC(stat_intr_dispatches);
+		STAT_INC(stat_intr_enqueues);
 		if (enq_flags & SCX_ENQ_WAKEUP) {
 			s32 tcpu = scx_bpf_task_cpu(p);
 
@@ -1226,7 +1215,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 	u64 bg_vtime = (tctx->consec_short_yields >= 8) ? vtime : (vtime + bg_slice);
 	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
 				 bg_vtime, enq_flags);
-	STAT_INC(stat_bg_dispatches);
+	STAT_INC(stat_bg_enqueues);
 	if (enq_flags & SCX_ENQ_WAKEUP) {
 		s32 tcpu = scx_bpf_task_cpu(p);
 
