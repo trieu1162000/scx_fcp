@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Clean, deterministic benchmark harness for scx_fcp on Cuttlefish and ARM64 SoCs.
+"""Benchmark harness for scx_fcp on Cuttlefish and ARM64 devices.
 
-Eliminates legacy shell/heredoc duplication and guarantees:
+The harness verifies the host vCPU policy before and after each run, launches
+scheduler daemons by recorded PID, orders sched_proxy_exec resets, applies
+background contention, and keeps timing runs separate from BPF overhead runs.
+
 1. Host crosvm_vcpu SCHED_DEADLINE (dl) vs SCHED_OTHER (sym) verification before & after every run.
 2. Non-blocking daemon launch & exact pidof cleanup (immune to 15-char TASK_COMM_LEN truncation).
 3. One-way sched_proxy_exec sysfs ordering (all proxy=0 policies interleaved first, proxy=1 last,
