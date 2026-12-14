@@ -305,12 +305,18 @@ static __always_inline void fcp_depth_hist_inc(u32 depth)
 	}
 }
 
+/*
+ * Clear active token state. Keep token_epoch so revocation or expiry does
+ * not let a frame root start a new epoch on the next wake. A new epoch
+ * requires a real inter-frame block and the sleep gate in
+ * fcp_token_root_step(). Only a task that has never minted an epoch starts
+ * with token_epoch == 0.
+ */
 static __always_inline void fcp_token_clear(struct fcp_task_ctx *tctx)
 {
 	tctx->token_expire_ns = 0;
 	tctx->fcp_depth = 0;
 	tctx->token_service_ns = 0;
-	tctx->token_epoch = 0;
 	tctx->inherited_token = 0;
 	tctx->first_big_checked = 0;
 }
@@ -664,7 +670,9 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 
 /*
  * Root token issue. A new epoch starts after a real inter-frame block, never
- * after a preemption. Within an ongoing frame, only the deadline is refreshed.
+ * after a preemption. A task with no prior epoch (token_epoch == 0) starts its
+ * first token immediately. Within an ongoing frame, only the deadline is
+ * refreshed.
  */
 static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
 						u64 now)
