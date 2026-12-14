@@ -234,8 +234,9 @@ fi
 #    asym = legacy nice+10 on LITTLE half 0..CPUS/2-1.
 #    dl   = SCHED_DEADLINE bandwidth cap on LITTLE half and nice -10 on the
 #           remaining vCPUs. 892us / 2000us = 44.6%, matching the 446/1024
-#           asymmetric capacity ratio. This is a host-side emulation, not a
-#           hardware model; record the chosen mode in every result manifest.
+#           asymmetric capacity ratio. The mode emulates host capacity;
+#           it is not a hardware model. Record the chosen mode in every
+#           result manifest.
 TOPO=${TOPO:-dl}
 HALF=$((CPUS / 2))
 

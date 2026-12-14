@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Reject private material and meta commentary in commit messages.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+exec python3 "$root/tests/check-commit-msg.py" "$1"

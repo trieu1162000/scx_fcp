@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install checks
+        run: sudo apt-get update && sudo apt-get install -y make python3 shellcheck
+      - name: Static checks
+        run: make check
+      - name: Commit message check
+        run: |
+          # PR checkouts and tag pushes can point at a generated merge commit.
+          # Validate the submitted branch head (second parent) rather than the
+          # generated "Merge ..." subject.
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            git log -1 --format=%B HEAD^2 > /tmp/commit-msg
+          else
+            git log -1 --format=%B > /tmp/commit-msg
+          fi
+          python3 tests/check-public.py --message-file /tmp/commit-msg
+
+  # GitHub-hosted runners do not provide the sched_ext BTF, the scx workspace,
+  # or root for attaching a policy. Enable this job on a self-hosted Linux
+  # runner with sched_ext, BTF, and the scx workspace by setting the
+  # repository variable SCX_BUILD_HOST=true. SCX_ROOT and SCX_SUB can override
+  # the default $HOME/workspace/scx locations.
+  build:
+    if: vars.SCX_BUILD_HOST == 'true'
+    runs-on: [self-hosted, linux, sched-ext]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Load smoke test
+        run: sudo ./tests/smoke.sh
