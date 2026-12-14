@@ -1456,7 +1456,32 @@ void BPF_STRUCT_OPS(fcp_exit_task, struct task_struct *p,
 s32 BPF_STRUCT_OPS_SLEEPABLE(fcp_init)
 {
 	u32 zero = 0;
+	u32 has_big = 0;
 	s32 err;
+
+	if (nr_cpu_ids == 0 || nr_cpu_ids > MAX_CPUS ||
+	    nr_big_cpus == 0 || nr_big_cpus > MAX_CPUS)
+		return -EINVAL;
+
+	for (s32 cpu = 0; cpu < MAX_CPUS; cpu++) {
+		if ((u32)cpu >= nr_cpu_ids)
+			break;
+		if (cpu_is_big(cpu))
+			has_big = 1;
+	}
+	if (!has_big)
+		return -EINVAL;
+
+	for (s32 i = 0; i < MAX_CPUS; i++) {
+		u32 cpu;
+
+		if ((u32)i >= nr_big_cpus)
+			break;
+		cpu = big_cpu_ids[i];
+		if (cpu >= MAX_CPUS || cpu >= nr_cpu_ids ||
+		    !cpu_is_big((s32)cpu))
+			return -EINVAL;
+	}
 
 	err = scx_bpf_create_dsq(FCP_DSQ_CRITICAL, -1);
 	if (err)
