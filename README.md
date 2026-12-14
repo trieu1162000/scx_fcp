@@ -262,12 +262,9 @@ before posting.
 
 ## Contributing
 
-1. Create a topic branch from `main`.
-2. Run `make install-hooks` once, then `make check` before each commit.
-3. Keep commits focused and use the commit-message format in
-   [`AGENTS.md`](AGENTS.md).
-4. Do not push private research material or generated campaign data.
-5. Open a pull request with the tested platform and kernel.
+Pull requests and discussions are welcome. Follow the existing code style,
+run `make check`, and include descriptive commit messages. Bug reports and
+proposals can be submitted in the GitHub issue tracker.
 
 ## Citation
 

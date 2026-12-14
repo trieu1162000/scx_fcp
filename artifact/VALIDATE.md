@@ -31,5 +31,4 @@ The analyzer writes `campaign_summary.json` in each campaign directory. The
 summary contains aggregate mean, standard deviation, percentiles, jank rates,
 `FrameMetrics` stage `p95`, `schbench` wakeup `p99`, and the raw run series.
 
-Campaign output is generated locally under `artifact/results/`. See
-[`results/README.md`](results/README.md) for the directory layout.
+Campaign output is generated locally under `artifact/results/`.
