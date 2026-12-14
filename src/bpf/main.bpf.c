@@ -103,6 +103,11 @@ enum fcp_root_source {
 	FCP_ROOT_SRC_PID	= 3,
 };
 
+enum fcp_root_key {
+	FCP_ROOT_KEY_PID	= 1,
+	FCP_ROOT_KEY_COMM	= 2,
+};
+
 struct fcp_task_ctx {
 	u64 last_run_at_ns;
 	u64 last_sleep_at_ns;
@@ -470,10 +475,10 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 
 	if (match_frame_comm(p->comm)) {
 		u32 tgid = p->tgid;
-		u8 one = 1;
+		u8 val = FCP_ROOT_KEY_COMM;
 
 		fcp_root_promote(tctx, FCP_ROOT_SRC_COMM);
-		bpf_map_update_elem(&frame_root_pids, &tgid, &one, BPF_ANY);
+		bpf_map_update_elem(&frame_root_pids, &tgid, &val, BPF_NOEXIST);
 		return;
 	}
 #endif
@@ -1395,6 +1400,22 @@ s32 BPF_STRUCT_OPS(fcp_init_task, struct task_struct *p,
 
 	/* Reset root and token state across exec. */
 	if (args && !args->fork) {
+#ifndef SCX_FCP_ZERO_HINT
+		/*
+		 * Attach also calls init_task with fork=false on a fresh zeroed
+		 * context. Only clean up an existing context (tid != 0), and
+		 * only delete comm-derived TGID keys. Explicit PID keys use
+		 * FCP_ROOT_KEY_PID and are retained across exec.
+		 */
+		if (tctx->tid != 0) {
+			u32 key = (tctx->root_source == FCP_ROOT_SRC_COMM ||
+				   p->pid == p->tgid) ? p->tgid : p->pid;
+			u8 *val = bpf_map_lookup_elem(&frame_root_pids, &key);
+
+			if (val && *val == FCP_ROOT_KEY_COMM)
+				bpf_map_delete_elem(&frame_root_pids, &key);
+		}
+#endif
 		__builtin_memset(tctx, 0, sizeof(*tctx));
 	}
 
@@ -1415,6 +1436,19 @@ s32 BPF_STRUCT_OPS(fcp_init_task, struct task_struct *p,
 void BPF_STRUCT_OPS(fcp_exit_task, struct task_struct *p,
 		    struct scx_exit_task_args *args)
 {
+#ifndef SCX_FCP_ZERO_HINT
+	struct fcp_task_ctx *tctx = lookup_task_ctx(p);
+	u32 pid = p->pid;
+
+	/*
+	 * Drop an explicit PID root key, and drop the process TGID key when
+	 * the main thread exits. Non-main comm roots share the TGID key, which
+	 * stays until the process leader exits.
+	 */
+	if ((tctx && tctx->root_source == FCP_ROOT_SRC_PID) ||
+	    p->pid == p->tgid)
+		bpf_map_delete_elem(&frame_root_pids, &pid);
+#endif
 	(void)args;
 	bpf_task_storage_delete(&task_ctx_stor, p);
 }
