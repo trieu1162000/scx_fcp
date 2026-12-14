@@ -54,7 +54,6 @@ volatile u64 stat_root_demotions;
 volatile u64 stat_root_downstream_suppressed;
 
 volatile u64 stat_token_select_calls;
-volatile u64 stat_token_enqueue_calls;
 volatile u64 stat_edges_eligible;
 volatile u64 stat_edges_inherited;
 volatile u64 stat_edges_sync_flag;
@@ -71,13 +70,20 @@ volatile u64 stat_depth_hist[MAX_FCP_DEPTH + 1];
 volatile u64 stat_root_cooldown_blocks;
 volatile u64 stat_edges_budget_rejected;
 volatile u64 stat_edges_tgid_window_rejected;
-volatile u64 stat_preempt_kick_capped;
 volatile u64 stat_enq_pick_calls;
 volatile u64 stat_enq_idle_kicks;
 volatile u64 stat_enq_preempt_kicks;
 volatile u64 stat_enq_no_target;
 volatile u64 stat_root_budget_uses;
 volatile u64 stat_root_budget_sum_ns;
+
+/*
+ * Statistics are global .bss counters shared by every CPU. A plain ++ or +=
+ * loses updates under concurrency; use the atomic builtin so the cumulative
+ * telemetry remains exact. The returned old value is intentionally ignored.
+ */
+#define STAT_INC(name)		((void)__sync_fetch_and_add(&(name), 1))
+#define STAT_ADD(name, value)	((void)__sync_fetch_and_add(&(name), (value)))
 
 #define FCP_ROOT_SLEEP_GATE_NS		(1200ULL * NSEC_PER_USEC)
 #define FCP_ROOT_PERIOD_MIN_NS		(3500ULL * NSEC_PER_USEC)
@@ -274,24 +280,29 @@ static __always_inline bool fcp_token_active(const struct fcp_task_ctx *tctx,
 
 static __always_inline void fcp_depth_hist_inc(u32 depth)
 {
+	/*
+	 * Depth 0 is a root, not an inherited edge. Bucket 0 is reserved so
+	 * the histogram index matches the depth value; callers only record
+	 * successful inheritances at depths 1..MAX_FCP_DEPTH.
+	 */
 	switch (depth) {
 	case 0:
-		stat_depth_hist[0]++;
+		STAT_INC(stat_depth_hist[0]);
 		break;
 	case 1:
-		stat_depth_hist[1]++;
+		STAT_INC(stat_depth_hist[1]);
 		break;
 	case 2:
-		stat_depth_hist[2]++;
+		STAT_INC(stat_depth_hist[2]);
 		break;
 	case 3:
-		stat_depth_hist[3]++;
+		STAT_INC(stat_depth_hist[3]);
 		break;
 	case 4:
-		stat_depth_hist[4]++;
+		STAT_INC(stat_depth_hist[4]);
 		break;
 	case MAX_FCP_DEPTH:
-		stat_depth_hist[MAX_FCP_DEPTH]++;
+		STAT_INC(stat_depth_hist[MAX_FCP_DEPTH]);
 		break;
 	default:
 		break;
@@ -312,7 +323,7 @@ static __always_inline void fcp_token_revoke(struct fcp_task_ctx *tctx)
 {
 	if (tctx->token_expire_ns) {
 		fcp_token_clear(tctx);
-		stat_token_revocations++;
+		STAT_INC(stat_token_revocations);
 	}
 }
 
@@ -320,7 +331,7 @@ static __always_inline void fcp_token_expire(struct fcp_task_ctx *tctx, u64 now)
 {
 	if (tctx->token_expire_ns && tctx->token_expire_ns <= now) {
 		fcp_token_clear(tctx);
-		stat_token_expiry++;
+		STAT_INC(stat_token_expiry);
 	}
 }
 
@@ -335,14 +346,14 @@ static __always_inline void fcp_root_promote(struct fcp_task_ctx *tctx,
 	tctx->inherited_token = 0;
 	tctx->first_big_checked = 0;
 	tctx->missed_periods = 0;
-	stat_root_promotions++;
+	STAT_INC(stat_root_promotions);
 
 	if (source == FCP_ROOT_SRC_BEHAVIOR)
-		stat_root_src_behavior++;
+		STAT_INC(stat_root_src_behavior);
 	else if (source == FCP_ROOT_SRC_COMM)
-		stat_root_src_comm++;
+		STAT_INC(stat_root_src_comm);
 	else if (source == FCP_ROOT_SRC_PID)
-		stat_root_src_pid++;
+		STAT_INC(stat_root_src_pid);
 }
 
 static __always_inline void fcp_root_demote(struct fcp_task_ctx *tctx, u64 now)
@@ -360,7 +371,7 @@ static __always_inline void fcp_root_demote(struct fcp_task_ctx *tctx, u64 now)
 	tctx->inherited_token = 0;
 	tctx->demote_cooldown_ns = now + FCP_ROOT_COOLDOWN_NS;
 	fcp_token_revoke(tctx);
-	stat_root_demotions++;
+	STAT_INC(stat_root_demotions);
 }
 
 /*
@@ -418,7 +429,7 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 			 * cooldown, otherwise it re-promotes on the first wake
 			 * after the timer expires.
 			 */
-			stat_root_cooldown_blocks++;
+			STAT_INC(stat_root_cooldown_blocks);
 		} else if (tctx->periodicity_score <= FCP_ROOT_MAX_SCORE - 2) {
 			tctx->periodicity_score += 2;
 		} else {
@@ -449,7 +460,7 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 
 	/* Downstream suppression applies to every build and every source. */
 	if (tctx->inherited_token && fcp_token_active(tctx, now)) {
-		stat_root_downstream_suppressed++;
+		STAT_INC(stat_root_downstream_suppressed);
 		tctx->woke_peer = 0;
 		return;
 	}
@@ -563,14 +574,14 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	same_tgid = (waker->tgid == p->tgid);
 
 	if (!sync_wake && !same_tgid) {
-		stat_edges_async_rejected++;
+		STAT_INC(stat_edges_async_rejected);
 		return;
 	}
 
 	if (sync_wake)
-		stat_edges_sync_flag++;
+		STAT_INC(stat_edges_sync_flag);
 	else
-		stat_edges_same_tgid++;
+		STAT_INC(stat_edges_same_tgid);
 
 	wctx = lookup_task_ctx(waker);
 	if (!wctx)
@@ -604,7 +615,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	     now - wctx->last_run_at_ns > FCP_SAME_TGID_WINDOW_NS ||
 	     !wctx->last_woke_at_ns || now < wctx->last_woke_at_ns ||
 	     now - wctx->last_woke_at_ns > 15ULL * NSEC_PER_MSEC)) {
-		stat_edges_tgid_window_rejected++;
+		STAT_INC(stat_edges_tgid_window_rejected);
 		return;
 	}
 
@@ -618,7 +629,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 #ifndef SCX_FCP_NO_FANOUT_CAP
 	/* Cap same-TGID fan-out per burst to 1 sequential stage handoff. */
 	if (!sync_wake && wctx->woke_same_tgid > 1) {
-		stat_edges_budget_rejected++;
+		STAT_INC(stat_edges_budget_rejected);
 		return;
 	}
 #endif
@@ -632,7 +643,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	if (expiry <= now)
 		return;
 
-	stat_edges_eligible++;
+	STAT_INC(stat_edges_eligible);
 
 	if (wctx->fcp_depth >= FCP_INHERIT_MAX_DEPTH)
 		return;
@@ -642,7 +653,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	if (fcp_token_active(tctx, now) &&
 	    tctx->token_epoch == wctx->token_epoch) {
 		if (new_depth <= tctx->fcp_depth) {
-			stat_depth_regress_blocked++;
+			STAT_INC(stat_depth_regress_blocked);
 			return;
 		}
 		if (expiry < tctx->token_expire_ns)
@@ -659,8 +670,8 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	tctx->inherited_token = 1;
 	tctx->first_big_checked = 0;
 	tctx->fcp_deadline_ns = compute_fcp_deadline(tctx, now);
-	stat_fcp_tokens_inherited++;
-	stat_edges_inherited++;
+	STAT_INC(stat_fcp_tokens_inherited);
+	STAT_INC(stat_edges_inherited);
 	fcp_depth_hist_inc(new_depth);
 }
 
@@ -687,15 +698,15 @@ static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
 
 	tctx->frame_start_ns = now;
 	tctx->token_expire_ns = now + budget;
-	stat_root_budget_uses++;
-	stat_root_budget_sum_ns += budget;
+	STAT_INC(stat_root_budget_uses);
+	STAT_ADD(stat_root_budget_sum_ns, budget);
 	tctx->fcp_depth = 0;
 	tctx->token_service_ns = 0;
 	tctx->token_epoch++;
 	tctx->inherited_token = 0;
 	tctx->first_big_checked = 0;
 	tctx->fcp_deadline_ns = compute_fcp_deadline(tctx, now);
-	stat_fcp_tokens_issued++;
+	STAT_INC(stat_fcp_tokens_issued);
 }
 
 /*
@@ -709,7 +720,7 @@ static __always_inline void fcp_token_step(struct task_struct *p,
 {
 	bool was_root;
 
-	stat_token_select_calls++;
+	STAT_INC(stat_token_select_calls);
 
 	fcp_token_expire(tctx, now);
 	was_root = fcp_root_read(tctx);
@@ -1015,9 +1026,9 @@ static __always_inline void fcp_note_first_big(struct fcp_task_ctx *tctx,
 
 	tctx->first_big_checked = 1;
 	if (cpu >= 0 && cpu < MAX_CPUS && cpu_is_big(cpu))
-		stat_first_big_hits++;
+		STAT_INC(stat_first_big_hits);
 	else
-		stat_first_big_misses++;
+		STAT_INC(stat_first_big_misses);
 }
 
 s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
@@ -1047,14 +1058,14 @@ s32 BPF_STRUCT_OPS(fcp_select_cpu, struct task_struct *p, s32 prev_cpu,
 
 	if (target_cpu >= 0 && target_cpu < MAX_CPUS) {
 		if (cpu_is_big(target_cpu))
-			stat_big_core_placements++;
+			STAT_INC(stat_big_core_placements);
 		else
-			stat_little_core_placements++;
+			STAT_INC(stat_little_core_placements);
 	}
 
 	if (allow_local && direct_idle) {
 		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice_crit_ns, 0);
-		stat_crit_dispatches++;
+		STAT_INC(stat_crit_dispatches);
 		return target_cpu;
 	}
 
@@ -1095,7 +1106,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 			vtime = vtime_now;
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice,
 					 vtime, enq_flags);
-		stat_bg_dispatches++;
+		STAT_INC(stat_bg_dispatches);
 		if (enq_flags & SCX_ENQ_WAKEUP) {
 			s32 tcpu = scx_bpf_task_cpu(p);
 
@@ -1119,7 +1130,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 			dl += slice_crit_ns;
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_CRITICAL, slice_crit_ns,
 					 dl, enq_flags);
-		stat_crit_dispatches++;
+		STAT_INC(stat_crit_dispatches);
 
 		if (preempt_on_crit_wakeup && (enq_flags & SCX_ENQ_WAKEUP)) {
 			if (target_cpu >= 0 && target_cpu < MAX_CPUS &&
@@ -1138,14 +1149,14 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 					cctx->last_kick_ns = now;
 					scx_bpf_kick_cpu(target_cpu,
 							 SCX_KICK_PREEMPT);
-					stat_preempt_kicks++;
+					STAT_INC(stat_preempt_kicks);
 					return;
 				}
 			}
 
 			bool direct_idle = false;
 			s32 preempt_cpu = -1;
-			stat_enq_pick_calls++;
+			STAT_INC(stat_enq_pick_calls);
 			s32 cand = pick_target_cpu(p, tctx, target_cpu,
 						   FCP_TIER_CRITICAL, now, false,
 						   &direct_idle, &preempt_cpu);
@@ -1153,16 +1164,16 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 			if (direct_idle && cand >= 0) {
 				/* Read-only idle lookup: kick, do not claim the bit. */
 				scx_bpf_kick_cpu(cand, SCX_KICK_IDLE);
-				stat_enq_idle_kicks++;
+				STAT_INC(stat_enq_idle_kicks);
 			} else if (preempt_cpu >= 0) {
 				struct fcp_cpu_ctx *pcctx = lookup_cpu_ctx(preempt_cpu);
 				if (pcctx)
 					pcctx->last_kick_ns = now;
 				scx_bpf_kick_cpu(preempt_cpu, SCX_KICK_PREEMPT);
-				stat_preempt_kicks++;
-				stat_enq_preempt_kicks++;
+				STAT_INC(stat_preempt_kicks);
+				STAT_INC(stat_enq_preempt_kicks);
 			} else {
-				stat_enq_no_target++;
+				STAT_INC(stat_enq_no_target);
 			}
 		}
 		return;
@@ -1176,7 +1187,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_INTERACTIVE,
 					 slice_intr_ns, vtime,
 					 enq_flags);
-		stat_intr_dispatches++;
+		STAT_INC(stat_intr_dispatches);
 		if (enq_flags & SCX_ENQ_WAKEUP) {
 			s32 tcpu = scx_bpf_task_cpu(p);
 
@@ -1193,7 +1204,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 					if (cctx && cctx->curr_tier == FCP_TIER_BACKGROUND) {
 						cctx->last_kick_ns = now;
 						scx_bpf_kick_cpu(tcpu, SCX_KICK_PREEMPT);
-						stat_preempt_kicks++;
+						STAT_INC(stat_preempt_kicks);
 					}
 				}
 			}
@@ -1215,7 +1226,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 	u64 bg_vtime = (tctx->consec_short_yields >= 8) ? vtime : (vtime + bg_slice);
 	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
 				 bg_vtime, enq_flags);
-	stat_bg_dispatches++;
+	STAT_INC(stat_bg_dispatches);
 	if (enq_flags & SCX_ENQ_WAKEUP) {
 		s32 tcpu = scx_bpf_task_cpu(p);
 
@@ -1239,7 +1250,7 @@ void BPF_STRUCT_OPS(fcp_dispatch, s32 cpu, struct task_struct *prev)
 	if (cctx && cctx->consec_crit_dispatches >= starvation_period) {
 		cctx->consec_crit_dispatches = 0;
 		if (scx_bpf_dsq_move_to_local(FCP_DSQ_BACKGROUND, 0)) {
-			stat_starvation_rescues++;
+			STAT_INC(stat_starvation_rescues);
 			return;
 		}
 	}

@@ -335,6 +335,7 @@ fn main() -> Result<()> {
 
         if let Some(bss) = skel.maps.bss_data.as_mut() {
             if opts.stats_interval_s > 0 && (ticks % (opts.stats_interval_s * 10) == 0) {
+                /* Cumulative since attach; see README "Telemetry" for field semantics. */
                 info!(
                     "[scx_fcp] crit={} intr={} bg={} big={} little={} preempt_kicks={} rescues={}",
                     bss.stat_crit_dispatches,
@@ -346,7 +347,7 @@ fn main() -> Result<()> {
                     bss.stat_starvation_rescues,
                 );
                 info!(
-                    "[scx_fcp] roots beh={} comm={} pid={} prom={} demote={} suppressed={} token_sel={} token_enq={}",
+                    "[scx_fcp] roots beh={} comm={} pid={} prom={} demote={} suppressed={} token_sel={}",
                     bss.stat_root_src_behavior,
                     bss.stat_root_src_comm,
                     bss.stat_root_src_pid,
@@ -354,7 +355,6 @@ fn main() -> Result<()> {
                     bss.stat_root_demotions,
                     bss.stat_root_downstream_suppressed,
                     bss.stat_token_select_calls,
-                    bss.stat_token_enqueue_calls,
                 );
                 info!(
                     "[scx_fcp] token issued={} inherited={} edges elig={} inh={} sync={} tgid={} async_rej={} depth_block={} revoke={} expire={} first_big={}/{} depth_hist={:?}",
@@ -373,11 +373,10 @@ fn main() -> Result<()> {
                     bss.stat_depth_hist,
                 );
                 info!(
-                    "[scx_fcp] tune cooldown_blocks={} edge_budget_rej={} tgid_window_rej={} kick_capped={}",
+                    "[scx_fcp] tune cooldown_blocks={} edge_budget_rej={} tgid_window_rej={}",
                     bss.stat_root_cooldown_blocks,
                     bss.stat_edges_budget_rejected,
                     bss.stat_edges_tgid_window_rejected,
-                    bss.stat_preempt_kick_capped,
                 );
                 info!(
                     "[scx_fcp] enq pick_calls={} idle_kicks={} preempt_kicks={} no_target={}",
