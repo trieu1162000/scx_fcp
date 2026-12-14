@@ -130,7 +130,6 @@ struct fcp_task_ctx {
 	u8 woke_peer;
 	u8 woke_same_tgid;
 	u8 periodicity_score;
-	u8 missed_periods;
 	u8 first_big_checked;
 	u8 root_source;
 	u8 consec_short_yields;
@@ -341,7 +340,6 @@ static __always_inline void fcp_root_promote(struct fcp_task_ctx *tctx,
 	tctx->root_source = source;
 	tctx->inherited_token = 0;
 	tctx->first_big_checked = 0;
-	tctx->missed_periods = 0;
 	STAT_INC(stat_root_promotions);
 
 	if (source == FCP_ROOT_SRC_BEHAVIOR)
@@ -363,7 +361,6 @@ static __always_inline void fcp_root_demote(struct fcp_task_ctx *tctx, u64 now)
 	tctx->is_frame_root = 0;
 	tctx->root_source = FCP_ROOT_SRC_NONE;
 	tctx->periodicity_score = 0;
-	tctx->missed_periods = 0;
 	tctx->inherited_token = 0;
 	tctx->demote_cooldown_ns = now + FCP_ROOT_COOLDOWN_NS;
 	fcp_token_revoke(tctx);
@@ -405,7 +402,6 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 
 	if (period_ns > FCP_ROOT_PERIOD_MAX_NS) {
 		/* Idle pause between user gestures: keep root status without cooldown. */
-		tctx->missed_periods = 0;
 		tctx->woke_peer = 0;
 		return;
 	}
@@ -435,11 +431,6 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 		tctx->periodicity_score--;
 	}
 
-	/*
-	 * Demotion is driven by two consecutive missed periods only. The old
-	 * score-zero demotion path was a second, much faster demotion source
-	 * and produced most of the root-set churn.
-	 */
 	if (!tctx->is_frame_root && now >= tctx->demote_cooldown_ns &&
 	    tctx->periodicity_score >= FCP_ROOT_PROMOTE_SCORE)
 		fcp_root_promote(tctx, FCP_ROOT_SRC_BEHAVIOR);
@@ -1339,8 +1330,10 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 		tctx->avg_runtime_ns = ((tctx->avg_runtime_ns * 3) + runtime_ns) >> 2;
 
 		/*
-		 * Revoke a token on a real block after 4.0ms of service, or
-		 * after a short run. Preemption does not start a new epoch.
+		 * On a real block, revoke an inherited token after 4.0ms of
+		 * cumulative service. A frame root keeps its token across a
+		 * block. A short runnable stop (< 50us) revokes any active
+		 * token in the runnable branch below.
 		 */
 		if (!fcp_root_read(tctx) && fcp_token_active(tctx, now) &&
 		    tctx->token_service_ns >= FCP_REVOKE_SERVICE_NS)
