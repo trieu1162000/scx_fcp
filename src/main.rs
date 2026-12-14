@@ -335,18 +335,22 @@ fn main() -> Result<()> {
 
         if let Some(bss) = skel.maps.bss_data.as_mut() {
             if opts.stats_interval_s > 0 && (ticks % (opts.stats_interval_s * 10) == 0) {
+                /* Cumulative since attach; see README "Telemetry" for field semantics. */
                 info!(
-                    "[scx_fcp] crit={} intr={} bg={} big={} little={} preempt_kicks={} rescues={}",
-                    bss.stat_crit_dispatches,
-                    bss.stat_intr_dispatches,
-                    bss.stat_bg_dispatches,
-                    bss.stat_big_core_placements,
-                    bss.stat_little_core_placements,
+                    "[scx_fcp] tiers: critical={} interactive={} background={}",
+                    bss.stat_crit_enqueues,
+                    bss.stat_intr_enqueues,
+                    bss.stat_bg_enqueues,
+                );
+                info!(
+                    "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} starvation_rescues={}",
+                    bss.stat_big_core_selections,
+                    bss.stat_little_core_selections,
                     bss.stat_preempt_kicks,
                     bss.stat_starvation_rescues,
                 );
                 info!(
-                    "[scx_fcp] roots beh={} comm={} pid={} prom={} demote={} suppressed={} token_sel={} token_enq={}",
+                    "[scx_fcp] roots: behavior={} comm={} pid={} promotions={} demotions={} suppressed={} token_steps={}",
                     bss.stat_root_src_behavior,
                     bss.stat_root_src_comm,
                     bss.stat_root_src_pid,
@@ -354,47 +358,52 @@ fn main() -> Result<()> {
                     bss.stat_root_demotions,
                     bss.stat_root_downstream_suppressed,
                     bss.stat_token_select_calls,
-                    bss.stat_token_enqueue_calls,
                 );
                 info!(
-                    "[scx_fcp] token issued={} inherited={} edges elig={} inh={} sync={} tgid={} async_rej={} depth_block={} revoke={} expire={} first_big={}/{} depth_hist={:?}",
+                    "[scx_fcp] tokens: issued={} inherited={} eligible={} sync={} same_tgid={} async_rejected={} depth_blocked={} revoked={} expired={}",
                     bss.stat_fcp_tokens_issued,
                     bss.stat_fcp_tokens_inherited,
                     bss.stat_edges_eligible,
-                    bss.stat_edges_inherited,
                     bss.stat_edges_sync_flag,
                     bss.stat_edges_same_tgid,
                     bss.stat_edges_async_rejected,
                     bss.stat_depth_regress_blocked,
                     bss.stat_token_revocations,
                     bss.stat_token_expiry,
-                    bss.stat_first_big_hits,
-                    bss.stat_first_big_misses,
-                    bss.stat_depth_hist,
                 );
                 info!(
-                    "[scx_fcp] tune cooldown_blocks={} edge_budget_rej={} tgid_window_rej={} kick_capped={}",
+                    "[scx_fcp] first_big: hits={} misses={} depth_counts=[1:{} 2:{} 3:{} 4:{} 5:{}]",
+                    bss.stat_first_big_hits,
+                    bss.stat_first_big_misses,
+                    bss.stat_depth_hist[0],
+                    bss.stat_depth_hist[1],
+                    bss.stat_depth_hist[2],
+                    bss.stat_depth_hist[3],
+                    bss.stat_depth_hist[4],
+                );
+                info!(
+                    "[scx_fcp] tuning: cooldown_blocks={} fanout_rejected={} tgid_window_rejected={}",
                     bss.stat_root_cooldown_blocks,
                     bss.stat_edges_budget_rejected,
                     bss.stat_edges_tgid_window_rejected,
-                    bss.stat_preempt_kick_capped,
                 );
                 info!(
-                    "[scx_fcp] enq pick_calls={} idle_kicks={} preempt_kicks={} no_target={}",
+                    "[scx_fcp] enqueue: target_picks={} idle_kicks={} preempt_kicks={} no_target={}",
                     bss.stat_enq_pick_calls,
                     bss.stat_enq_idle_kicks,
                     bss.stat_enq_preempt_kicks,
                     bss.stat_enq_no_target,
                 );
-                let avg_budget = if bss.stat_root_budget_uses > 0 {
-                    bss.stat_root_budget_sum_ns / bss.stat_root_budget_uses
+                let avg_budget_ms = if bss.stat_fcp_tokens_issued > 0 {
+                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64
+                        / 1_000_000.0
                 } else {
-                    0
+                    0.0
                 };
                 info!(
-                    "[scx_fcp] ltpo root_budget_uses={} avg_budget_ns={}",
-                    bss.stat_root_budget_uses,
-                    avg_budget,
+                    "[scx_fcp] ltpo: root_budget_uses={} avg_budget_ms={:.3}",
+                    bss.stat_fcp_tokens_issued,
+                    avg_budget_ms,
                 );
             }
         }
