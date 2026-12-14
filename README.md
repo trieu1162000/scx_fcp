@@ -139,18 +139,49 @@ from the big/LITTLE rings. The resulting arrays and `max_cpu_cap` /
 
 ## Telemetry
 
-The default build prints four counter lines every stats interval (`2 s` by
-default):
+The default build prints eight cumulative counter lines every stats interval
+(`2 s` by default). Example from one run:
 
 ```text
-[scx_fcp] crit=... intr=... bg=... big=... little=... preempt_kicks=... rescues=...
-[scx_fcp] roots beh=... comm=... pid=... prom=... demote=... suppressed=... token_sel=... token_enq=...
-[scx_fcp] token issued=... inherited=... edges elig=... inh=... sync=... tgid=... async_rej=... depth_block=... revoke=... expire=... first_big=.../... depth_hist=...
-[scx_fcp] tune cooldown_blocks=... edge_budget_rej=... tgid_window_rej=... kick_capped=...
+[scx_fcp] tiers: critical=4183 interactive=100706 background=1593
+[scx_fcp] placement: select_big=7107 select_little=4967 preempt_kicks=932 starvation_rescues=89
+[scx_fcp] roots: behavior=30 comm=0 pid=0 promotions=30 demotions=0 suppressed=1546 token_steps=12072
+[scx_fcp] tokens: issued=1765 inherited=1068 eligible=1268 sync=1667 same_tgid=7890 async_rejected=1785 depth_blocked=188 revoked=93 expired=1218
+[scx_fcp] first_big: hits=2833 misses=0 depth_counts=[1:768 2:207 3:55 4:24 5:14]
+[scx_fcp] tuning: cooldown_blocks=0 fanout_rejected=3484 tgid_window_rejected=1087
+[scx_fcp] enqueue: target_picks=13 idle_kicks=1 preempt_kicks=2 no_target=10
+[scx_fcp] ltpo: root_budget_uses=1765 avg_budget_ms=15.247
 ```
 
-The counter sources are in [`src/main.rs`](src/main.rs); `-s 0` disables
-periodic printing.
+Field notes:
+
+- `tiers`: queue insertion events by tier. `background` also counts
+  critical/interactive tasks rerouted because no big CPU is allowed.
+- `placement`: `select_big` and `select_little` are `select_cpu` target
+  classes, not final placement. `preempt_kicks` counts `SCX_KICK_PREEMPT`
+  requests. `starvation_rescues` counts background rescues.
+- `roots`: root promotions by source (`behavior`, `comm`, `pid`), total
+  promotions and demotions, root admission suppressed by an active inherited
+  token, and `token_steps` calls in `select_cpu`.
+- `tokens`: `issued` counts root epochs, `inherited` counts successful
+  inheritances, and `eligible` counts edges that passed the wakeup gates.
+  `sync` and `same_tgid` classify edges, `async_rejected` counts cross-process
+  non-sync wakes, `depth_blocked` counts depth regressions, and `revoked` and
+  `expired` count token lifetime ends.
+- `first_big`: first critical `select_cpu` target class after promotion,
+  inheritance, or root-token issue. `depth_counts` counts successful
+  inheritances by depth 1 to 5.
+- `tuning`: behavioral promotions blocked by cooldown, fan-out cap rejections,
+  and same-TGID window rejections.
+- `enqueue`: critical-wakeup fallback target picks, idle kicks, preempt kicks,
+  and calls with no target. Its `preempt_kicks` is a subset of the `placement`
+  preempt count.
+- `ltpo`: root budget samples and their mean effective budget in milliseconds.
+  The mean is zero when no root budget has been recorded.
+
+All counters are cumulative since attach and global across CPUs. They count
+scheduler events, not application frames. The sources are in
+[`src/main.rs`](src/main.rs); `-s 0` disables periodic printing.
 
 ## Kernel requirements
 
