@@ -103,6 +103,11 @@ enum fcp_root_source {
 	FCP_ROOT_SRC_PID	= 3,
 };
 
+enum fcp_root_key {
+	FCP_ROOT_KEY_PID	= 1,
+	FCP_ROOT_KEY_COMM	= 2,
+};
+
 struct fcp_task_ctx {
 	u64 last_run_at_ns;
 	u64 last_sleep_at_ns;
@@ -125,7 +130,6 @@ struct fcp_task_ctx {
 	u8 woke_peer;
 	u8 woke_same_tgid;
 	u8 periodicity_score;
-	u8 missed_periods;
 	u8 first_big_checked;
 	u8 root_source;
 	u8 consec_short_yields;
@@ -336,7 +340,6 @@ static __always_inline void fcp_root_promote(struct fcp_task_ctx *tctx,
 	tctx->root_source = source;
 	tctx->inherited_token = 0;
 	tctx->first_big_checked = 0;
-	tctx->missed_periods = 0;
 	STAT_INC(stat_root_promotions);
 
 	if (source == FCP_ROOT_SRC_BEHAVIOR)
@@ -358,7 +361,6 @@ static __always_inline void fcp_root_demote(struct fcp_task_ctx *tctx, u64 now)
 	tctx->is_frame_root = 0;
 	tctx->root_source = FCP_ROOT_SRC_NONE;
 	tctx->periodicity_score = 0;
-	tctx->missed_periods = 0;
 	tctx->inherited_token = 0;
 	tctx->demote_cooldown_ns = now + FCP_ROOT_COOLDOWN_NS;
 	fcp_token_revoke(tctx);
@@ -400,7 +402,6 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 
 	if (period_ns > FCP_ROOT_PERIOD_MAX_NS) {
 		/* Idle pause between user gestures: keep root status without cooldown. */
-		tctx->missed_periods = 0;
 		tctx->woke_peer = 0;
 		return;
 	}
@@ -430,11 +431,6 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 		tctx->periodicity_score--;
 	}
 
-	/*
-	 * Demotion is driven by two consecutive missed periods only. The old
-	 * score-zero demotion path was a second, much faster demotion source
-	 * and produced most of the root-set churn.
-	 */
 	if (!tctx->is_frame_root && now >= tctx->demote_cooldown_ns &&
 	    tctx->periodicity_score >= FCP_ROOT_PROMOTE_SCORE)
 		fcp_root_promote(tctx, FCP_ROOT_SRC_BEHAVIOR);
@@ -470,10 +466,10 @@ static __always_inline void fcp_root_admit(struct task_struct *p,
 
 	if (match_frame_comm(p->comm)) {
 		u32 tgid = p->tgid;
-		u8 one = 1;
+		u8 val = FCP_ROOT_KEY_COMM;
 
 		fcp_root_promote(tctx, FCP_ROOT_SRC_COMM);
-		bpf_map_update_elem(&frame_root_pids, &tgid, &one, BPF_ANY);
+		bpf_map_update_elem(&frame_root_pids, &tgid, &val, BPF_NOEXIST);
 		return;
 	}
 #endif
@@ -1334,8 +1330,10 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 		tctx->avg_runtime_ns = ((tctx->avg_runtime_ns * 3) + runtime_ns) >> 2;
 
 		/*
-		 * Revoke a token on a real block after 4.0ms of service, or
-		 * after a short run. Preemption does not start a new epoch.
+		 * On a real block, revoke an inherited token after 4.0ms of
+		 * cumulative service. A frame root keeps its token across a
+		 * block. A short runnable stop (< 50us) revokes any active
+		 * token in the runnable branch below.
 		 */
 		if (!fcp_root_read(tctx) && fcp_token_active(tctx, now) &&
 		    tctx->token_service_ns >= FCP_REVOKE_SERVICE_NS)
@@ -1395,6 +1393,22 @@ s32 BPF_STRUCT_OPS(fcp_init_task, struct task_struct *p,
 
 	/* Reset root and token state across exec. */
 	if (args && !args->fork) {
+#ifndef SCX_FCP_ZERO_HINT
+		/*
+		 * Attach also calls init_task with fork=false on a fresh zeroed
+		 * context. Only clean up an existing context (tid != 0), and
+		 * only delete comm-derived TGID keys. Explicit PID keys use
+		 * FCP_ROOT_KEY_PID and are retained across exec.
+		 */
+		if (tctx->tid != 0) {
+			u32 key = (tctx->root_source == FCP_ROOT_SRC_COMM ||
+				   p->pid == p->tgid) ? p->tgid : p->pid;
+			u8 *val = bpf_map_lookup_elem(&frame_root_pids, &key);
+
+			if (val && *val == FCP_ROOT_KEY_COMM)
+				bpf_map_delete_elem(&frame_root_pids, &key);
+		}
+#endif
 		__builtin_memset(tctx, 0, sizeof(*tctx));
 	}
 
@@ -1415,6 +1429,19 @@ s32 BPF_STRUCT_OPS(fcp_init_task, struct task_struct *p,
 void BPF_STRUCT_OPS(fcp_exit_task, struct task_struct *p,
 		    struct scx_exit_task_args *args)
 {
+#ifndef SCX_FCP_ZERO_HINT
+	struct fcp_task_ctx *tctx = lookup_task_ctx(p);
+	u32 pid = p->pid;
+
+	/*
+	 * Drop an explicit PID root key, and drop the process TGID key when
+	 * the main thread exits. Non-main comm roots share the TGID key, which
+	 * stays until the process leader exits.
+	 */
+	if ((tctx && tctx->root_source == FCP_ROOT_SRC_PID) ||
+	    p->pid == p->tgid)
+		bpf_map_delete_elem(&frame_root_pids, &pid);
+#endif
 	(void)args;
 	bpf_task_storage_delete(&task_ctx_stor, p);
 }
@@ -1422,7 +1449,32 @@ void BPF_STRUCT_OPS(fcp_exit_task, struct task_struct *p,
 s32 BPF_STRUCT_OPS_SLEEPABLE(fcp_init)
 {
 	u32 zero = 0;
+	u32 has_big = 0;
 	s32 err;
+
+	if (nr_cpu_ids == 0 || nr_cpu_ids > MAX_CPUS ||
+	    nr_big_cpus == 0 || nr_big_cpus > MAX_CPUS)
+		return -EINVAL;
+
+	for (s32 cpu = 0; cpu < MAX_CPUS; cpu++) {
+		if ((u32)cpu >= nr_cpu_ids)
+			break;
+		if (cpu_is_big(cpu))
+			has_big = 1;
+	}
+	if (!has_big)
+		return -EINVAL;
+
+	for (s32 i = 0; i < MAX_CPUS; i++) {
+		u32 cpu;
+
+		if ((u32)i >= nr_big_cpus)
+			break;
+		cpu = big_cpu_ids[i];
+		if (cpu >= MAX_CPUS || cpu >= nr_cpu_ids ||
+		    !cpu_is_big((s32)cpu))
+			return -EINVAL;
+	}
 
 	err = scx_bpf_create_dsq(FCP_DSQ_CRITICAL, -1);
 	if (err)
