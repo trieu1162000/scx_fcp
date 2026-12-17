@@ -732,9 +732,11 @@ static __always_inline u32 fcp_task_weight(const struct task_struct *p)
 static __always_inline u64 fcp_get_dsq_vtime(const struct task_struct *p,
 					     const struct fcp_task_ctx *tctx)
 {
+	if (tctx)
+		return tctx->dsq_vtime;
 	if (bpf_core_field_exists(p->scx.dsq_vtime))
 		return p->scx.dsq_vtime;
-	return tctx ? tctx->dsq_vtime : vtime_now;
+	return vtime_now;
 }
 
 static __always_inline void fcp_set_dsq_vtime(struct task_struct *p,
@@ -745,6 +747,8 @@ static __always_inline void fcp_set_dsq_vtime(struct task_struct *p,
 		tctx->dsq_vtime = vtime;
 	if (bpf_ksym_exists(scx_bpf_task_set_dsq_vtime___new))
 		scx_bpf_task_set_dsq_vtime___new(p, vtime);
+	else if (bpf_core_field_exists(p->scx.dsq_vtime))
+		p->scx.dsq_vtime = vtime;
 }
 
 static __always_inline void fcp_set_task_slice(struct task_struct *p, u64 slice)
@@ -752,6 +756,8 @@ static __always_inline void fcp_set_task_slice(struct task_struct *p, u64 slice)
 #ifdef SCX_FCP_ANDROID_61
 	if (bpf_ksym_exists(scx_bpf_task_set_slice___new))
 		scx_bpf_task_set_slice___new(p, slice);
+	else if (bpf_core_field_exists(p->scx.slice))
+		p->scx.slice = slice;
 #else
 	scx_bpf_task_set_slice(p, slice);
 #endif
@@ -1089,6 +1095,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 		if (time_before(vtime, vtime_now))
 			vtime = vtime_now;
+		fcp_set_dsq_vtime(p, tctx, vtime);
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice,
 					 vtime, enq_flags);
 		STAT_INC(stat_bg_enqueues);
@@ -1169,6 +1176,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 		if (time_before(vtime, vtime_now))
 			vtime = vtime_now;
+		fcp_set_dsq_vtime(p, tctx, vtime);
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_INTERACTIVE,
 					 slice_intr_ns, vtime,
 					 enq_flags);
@@ -1207,6 +1215,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 	if (time_before(vtime, vtime_now))
 		vtime = vtime_now;
+	fcp_set_dsq_vtime(p, tctx, vtime);
 	u64 bg_slice = slice_bg_ns;
 	u64 bg_vtime = (tctx->consec_short_yields >= 8) ? vtime : (vtime + bg_slice);
 	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
@@ -1286,20 +1295,18 @@ void BPF_STRUCT_OPS(fcp_running, struct task_struct *p)
 	struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(cpu);
 
 	if (tctx) {
-		u64 vt = fcp_get_dsq_vtime(p, tctx);
-
-		tctx->last_run_at_ns = now;
-		if (time_before(vtime_now, vt))
-			vtime_now = vt;
-	}
-
-	if (cctx && tctx) {
 		u32 tier = classify_task_tier(p, tctx, now);
 
-		cctx->last_run_at_ns = now;
-		cctx->curr_tier = tier;
-		cctx->curr_is_fcp = (tier == FCP_TIER_CRITICAL) ? 1 : 0;
-		cctx->curr_deadline_ns = tctx->fcp_deadline_ns;
+		tctx->last_run_at_ns = now;
+		if (tier != FCP_TIER_CRITICAL &&
+		    time_before(vtime_now, tctx->dsq_vtime))
+			vtime_now = tctx->dsq_vtime;
+		if (cctx) {
+			cctx->last_run_at_ns = now;
+			cctx->curr_tier = tier;
+			cctx->curr_is_fcp = (tier == FCP_TIER_CRITICAL) ? 1 : 0;
+			cctx->curr_deadline_ns = tctx->fcp_deadline_ns;
+		}
 	}
 }
 
@@ -1366,7 +1373,7 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 		weight = 100;
 	u64 charge_ns = (tctx->consec_short_yields >= 2) ? 200000ULL : runtime_ns;
 	u64 delta_vtime = (charge_ns * 100) / weight;
-	fcp_set_dsq_vtime(p, tctx, fcp_get_dsq_vtime(p, tctx) + delta_vtime);
+	fcp_set_dsq_vtime(p, tctx, tctx->dsq_vtime + delta_vtime);
 
 	if (cctx) {
 		cctx->tot_runtime_ns += runtime_ns;
