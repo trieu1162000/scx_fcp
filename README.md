@@ -2,9 +2,9 @@
 
 ## Overview
 
-`scx_fcp` is a frame critical-path `sched_ext` scheduler designed for
-heterogeneous `big.LITTLE` and tri-cluster Android SoCs. It targets VSYNC-driven
-display pipelines
+`scx_fcp` is a frame critical-path `sched_ext` scheduler designed for Android
+mobile devices (heterogeneous `big.LITTLE` and tri-cluster SoCs). It targets
+VSYNC-driven display pipelines
 (`Input -> UIThread -> RenderThread -> surfaceflinger -> hwcomposer`), where
 misplacing a short-running dependency onto an energy-efficient LITTLE core
 stalls the entire end-to-end frame.
@@ -76,8 +76,8 @@ per-burst same-TGID fan-out cap).
 
 ## Platform
 
-- **Android Cuttlefish** (4/8/16/32 vCPU): Android 16 GKI `6.12.74` (prebuilt
-  `boot.img`) and mainline `7.2.0-rc9`, `x86_64`.
+- **Android Cuttlefish** (4/8/16/32 vCPU): Android 17 userspace with Android 16
+  GKI `6.12.74` (prebuilt `boot.img`) and mainline `7.2.0-rc9`, `x86_64`.
 - **Qualcomm SA8155P** (4+3+1 Kryo 485): Android 14 GKI `6.1.145` with the
   `sched_ext` backport, `aarch64`, using
   [`scx-6.1`](https://github.com/trieu1162000/scx-6.1).
