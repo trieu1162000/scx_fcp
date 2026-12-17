@@ -980,6 +980,20 @@ def _run_is_valid_resume(env: TargetEnv, target_dir: Path) -> bool:
             return False
         if "topology" in freeze and "topology" in manifest and manifest["topology"] != freeze["topology"]:
             return False
+        if "runs" in freeze and "run" in manifest and int(manifest["run"]) > int(freeze["runs"]):
+            return False
+        if "policies" in freeze and "policy" in manifest and manifest["policy"] not in freeze["policies"]:
+            return False
+        if "frames" in freeze and "frames" in manifest and int(manifest["frames"]) != int(freeze["frames"]):
+            return False
+        if "stage_us" in freeze and "stage_us" in manifest and int(manifest["stage_us"]) != int(freeze["stage_us"]):
+            return False
+        if "rates" in freeze and "hz" in manifest and int(manifest["hz"]) not in [int(r) for r in freeze["rates"]]:
+            return False
+        if "stage_us_by_hz" in freeze and "hz" in manifest and "stage_us" in manifest:
+            expected_stage = freeze["stage_us_by_hz"].get(str(manifest["hz"]))
+            if expected_stage is not None and int(manifest["stage_us"]) != int(expected_stage):
+                return False
         return True
     except Exception:
         return False
@@ -1038,6 +1052,15 @@ def rotate(items: list[str], r: int) -> list[str]:
 def write_freeze(out_dir: Path, env: TargetEnv, meta: dict[str, object], resume: bool = False) -> None:
     freeze_path = out_dir / "FREEZE.json"
     if resume and freeze_path.is_file():
+        try:
+            existing = json.loads(freeze_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise HarnessError(f"cannot read existing FREEZE.json: {exc}") from exc
+        for key in ("runs", "rates", "frames", "stage_us", "stage_us_by_hz", "policies"):
+            if key in existing and key in meta and existing[key] != meta[key]:
+                raise HarnessError(
+                    f"resume config mismatch for {key}: freeze={existing[key]!r} current={meta[key]!r}"
+                )
         return
     out_dir.mkdir(parents=True, exist_ok=True)
     bins = {}
@@ -1227,6 +1250,8 @@ def cmd_micro(args: argparse.Namespace) -> None:
                             (stage / "manifest.json").write_text(json.dumps({
                                 "mode": "micro", "policy": _pol, "run": _r, "platform": env.platform,
                                 "cpus": _cpus, "topology": _topo, "bg_workers": _bg, "iters_per_us": _iters,
+                                "frames": args.frames, "hz": args.hz, "stages": args.stages,
+                                "stage_us": args.stage_us, "suite": args.suite,
                                 "attached": att, "after_state": af, "vcpu_before": vb, "vcpu_after": va,
                             }, indent=2) + "\n", encoding="utf-8")
                             (stage / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
