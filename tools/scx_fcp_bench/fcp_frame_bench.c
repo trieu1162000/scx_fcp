@@ -637,6 +637,21 @@ int main(int argc, char **argv)
 			(uint64_t)((double)critical_cpu_ns * ((double)little_samples / (double)total_samples)) : 0ULL;
 		big_cpu_ns = critical_cpu_ns > little_cpu_ns ? (critical_cpu_ns - little_cpu_ns) : 0ULL;
 
+		if (opts.raw_out && opts.raw_out[0] != '\0') {
+			FILE *rf = fopen(opts.raw_out, "w");
+			if (!rf) {
+				fprintf(stderr, "fcp_frame_bench: fopen(%s) failed: %s\n",
+					opts.raw_out, strerror(errno));
+			} else {
+				fprintf(rf, "{\"scheduler\":\"%s\",\"frames\":%u,\"hz\":%u,\"durations_ns\":[",
+					opts.scheduler, opts.frames, opts.hz);
+				for (unsigned i = 0; i < opts.frames; i++)
+					fprintf(rf, "%s%llu", i ? "," : "", (unsigned long long)durations[i]);
+				fprintf(rf, "]}\n");
+				fclose(rf);
+			}
+		}
+
 		qsort(durations, opts.frames, sizeof(*durations), compare_u64);
 		mean_ms = (double)total_ns / (double)opts.frames / 1000000.0;
 		p50_ms = (double)percentile(durations, opts.frames, 0.50) / 1000000.0;
@@ -652,18 +667,6 @@ int main(int argc, char **argv)
 		uint64_t bg_chunks = atomic_load_explicit(&p.bg_chunks_done, memory_order_relaxed);
 		energy_mj = ((double)little_cpu_ns * opts.little_power_mw +
 			     (double)big_cpu_ns * opts.big_power_mw) / (double)NS_PER_SEC;
-
-		if (opts.raw_out && opts.raw_out[0] != '\0') {
-			FILE *rf = fopen(opts.raw_out, "w");
-			if (rf) {
-				fprintf(rf, "{\"scheduler\":\"%s\",\"frames\":%u,\"hz\":%u,\"durations_ns\":[",
-					opts.scheduler, opts.frames, opts.hz);
-				for (unsigned i = 0; i < opts.frames; i++)
-					fprintf(rf, "%s%llu", i ? "," : "", (unsigned long long)durations[i]);
-				fprintf(rf, "]}\n");
-				fclose(rf);
-			}
-		}
 
 		printf("{\"scheduler\":\"%s\",\"frames\":%u,\"hz\":%u,"
 		       "\"stages\":%u,\"stage_us\":%u,\"bg_workers\":%u,"

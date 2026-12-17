@@ -122,6 +122,8 @@ FCP_BIN="$REMOTE_DIR/scx_fcp"
 if [ "$(rsh "[ -x '$FCP_BIN' ] && echo yes || echo no" | tr -d '\r')" != "yes" ]; then
   FCP_BIN="$REMOTE_DIR/scx_fcp_behavioral"
 fi
+FCP_BIN_SHA=$(rsh "sha256sum '$FCP_BIN' 2>/dev/null | awk '{print \$1}'" | tr -d '\r' || true)
+ACTIVE_SCX_OPS=$(rsh "cat /sys/kernel/sched_ext/root/ops 2>/dev/null || true" | tr -d '\r' || true)
 echo "  scx_fcp  : $FCP_BIN${BIG_CPUS_ARG:+ ($BIG_CPUS_ARG)}"
 rsh "mkdir -p '$REMOTE_DIR/stats'" >/dev/null 2>&1 || true
 
@@ -288,6 +290,9 @@ REMOTE_SHAS=$(rsh "
 
 FREEZE_OUT="$OUT_DIR/FREEZE.json" \
 FREEZE_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+FREEZE_FCP_BIN="$FCP_BIN" \
+FREEZE_FCP_SHA="$FCP_BIN_SHA" \
+FREEZE_SCX_OPS="$ACTIVE_SCX_OPS" \
 FREEZE_PLAT="${PLATFORM:-x86_64}" \
 FREEZE_SER="$SERIAL" \
 FREEZE_NCPU="$NCPU" \
@@ -322,6 +327,9 @@ freeze = {
     "ui_duration_s": int(os.environ["FREEZE_DUR"]),
     "policies": os.environ["FREEZE_POLS"].split(),
     "binaries_sha256": bins,
+    "fcp_bin": os.environ["FREEZE_FCP_BIN"],
+    "fcp_bin_sha256": os.environ["FREEZE_FCP_SHA"],
+    "sched_ext_ops": os.environ["FREEZE_SCX_OPS"],
 }
 Path(os.environ["FREEZE_OUT"]).write_text(json.dumps(freeze, indent=2) + "\n", encoding="utf-8")
 PY

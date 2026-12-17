@@ -218,6 +218,7 @@ def logcat_reasons(text: str) -> list[str]:
 
 
 def expected_policy_ok(env: dict) -> tuple[bool, str | None]:
+    policy = str(env.get("policy") or "")
     expected_ops = env.get("expected_ops")
     expected_state = env.get("expected_state")
     state_before = env.get("scx_state_before")
@@ -226,7 +227,11 @@ def expected_policy_ok(env: dict) -> tuple[bool, str | None]:
     ops_after = env.get("scx_ops_after")
 
     if not expected_ops and not expected_state:
-        return True, None
+        if policy in ("eevdf", "base"):
+            return True, None
+        return False, f"missing expected_state/expected_ops for non-baseline policy {policy!r}"
+    if expected_state == "enabled" and not expected_ops:
+        return False, "expected_state is 'enabled' but expected_ops is empty"
     if expected_state and state_before != expected_state:
         return False, f"sched_ext state before {state_before!r}, expected {expected_state!r}"
     if expected_state and state_after not in (None, expected_state):
@@ -235,8 +240,8 @@ def expected_policy_ok(env: dict) -> tuple[bool, str | None]:
         for where, ops in (("before", ops_before), ("after", ops_after)):
             if ops is None:
                 continue
-            if expected_ops not in ops:
-                return False, f"scheduler ops {where} {ops!r} does not contain {expected_ops!r}"
+            if ops != expected_ops:
+                return False, f"scheduler ops {where} {ops!r} does not match {expected_ops!r}"
     return True, None
 
 
