@@ -15,6 +15,7 @@ background contention, and keeps timing runs separate from BPF overhead runs.
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
 import glob
 import hashlib
@@ -23,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -135,6 +137,13 @@ class TargetEnv:
         self.dl_period_ns = int(os.environ.get("DL_PERIOD_NS", "2000000"))
         self.log_path = log_path
         self.use_su = False
+        self._cleanup_done = False
+        atexit.register(self.cleanup)
+        try:
+            signal.signal(signal.SIGINT, self._signal_cleanup)
+            signal.signal(signal.SIGTERM, self._signal_cleanup)
+        except ValueError:
+            pass
 
     def log(self, msg: str) -> None:
         line = f"[{utc_now()}] {msg}"
@@ -142,6 +151,30 @@ class TargetEnv:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+    def _signal_cleanup(self, signum: int, _frame: object) -> None:
+        self.log(f"received signal {signum}; cleaning up")
+        self.cleanup()
+        raise SystemExit(128 + signum)
+
+    def cleanup(self) -> None:
+        if self._cleanup_done:
+            return
+        self._cleanup_done = True
+        try:
+            self.stop_all_daemons()
+        except Exception as exc:
+            try:
+                self.log(f"cleanup: stop daemons failed: {exc}")
+            except Exception:
+                pass
+        try:
+            self.set_bpf_stats(0)
+        except Exception as exc:
+            try:
+                self.log(f"cleanup: reset bpf_stats_enabled failed: {exc}")
+            except Exception:
+                pass
 
     def adb_cmd(self, *args: str) -> list[str]:
         return [self.adb_bin, "-P", self.adb_port, "-s", self.serial, *args]
