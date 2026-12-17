@@ -64,11 +64,17 @@ case "$POLICY" in
     scx_fcp) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp ;;
     scx_fcp_named) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nh ;;
     scx_fcp_behavioral|scx_fcp_zero_hint) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_zh ;;
+    scx_fcp_notoken) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nt ;;
+    scx_fcp_nofanout) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nf ;;
     scx_lavd) EXPECTED_STATE=enabled; DEFAULT_OPS=lavd ;;
     scx_p2dq) EXPECTED_STATE=enabled; DEFAULT_OPS=p2dq ;;
     *) EXPECTED_STATE=""; DEFAULT_OPS="" ;;
 esac
 EXPECTED_OPS=${OPS:-$DEFAULT_OPS}
+if [ "$EXPECTED_STATE" = enabled ] && [ -z "$EXPECTED_OPS" ]; then
+    echo "EXPECTED_OPS must be set when EXPECTED_STATE=enabled" >&2
+    exit 1
+fi
 
 APP_PKG=com.android.test.uibench
 TEST_PKG=com.android.uibench.janktests
@@ -119,7 +125,7 @@ wait_device() {
 
 kill_stale() {
     local name pid
-    for name in scx_fcp scx_fcp_named scx_fcp_behavioral scx_lavd scx_p2dq; do
+    for name in scx_fcp scx_fcp_named scx_fcp_behavioral scx_fcp_notoken scx_fcp_nofanout scx_lavd scx_p2dq; do
         pid=$(sh_ "pidof $name" || true)
         [ -n "$pid" ] && sh_ "kill -TERM $pid" >/dev/null 2>&1 || true
     done
@@ -145,7 +151,7 @@ start_scheduler() {
     while [ $SECONDS -lt $deadline ]; do
         st=$(scx_state)
         o=$(scx_ops)
-        if [ "$st" = enabled ] && printf '%s' "$o" | grep -q "$EXPECTED_OPS"; then
+        if [ "$st" = "$EXPECTED_STATE" ] && [ "$o" = "$EXPECTED_OPS" ]; then
             return 0
         fi
         sleep 2
@@ -271,9 +277,12 @@ for rep in $(seq 1 "$REPEATS"); do
         sys_after=$(systemui_pid)
         top_after=$(top_activity)
         t_end=$(date +%s)
+        STATE_AFTER=$(scx_state)
+        OPS_AFTER=$(scx_ops)
 
         export POLICY short rep t_start t_end sys_before sys_after top_after
-        export STATE_BEFORE OPS_BEFORE EXPECTED_STATE EXPECTED_OPS SELINUX BOOT REFRESH
+        export STATE_BEFORE OPS_BEFORE STATE_AFTER OPS_AFTER
+        export EXPECTED_STATE EXPECTED_OPS SELINUX BOOT REFRESH
         python3 - "$td/env.json" <<'PY'
 import json
 import os
@@ -294,8 +303,8 @@ data = {
     "selinux": env["SELINUX"],
     "scx_state_before": env["STATE_BEFORE"],
     "scx_ops_before": env["OPS_BEFORE"],
-    "scx_state_after": env["STATE_BEFORE"],
-    "scx_ops_after": env["OPS_BEFORE"],
+    "scx_state_after": env["STATE_AFTER"],
+    "scx_ops_after": env["OPS_AFTER"],
     "expected_state": env["EXPECTED_STATE"],
     "expected_ops": env["EXPECTED_OPS"],
     "refresh_hz": float(env["REFRESH"]),
