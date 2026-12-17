@@ -635,15 +635,19 @@ def parse_and_validate_jankbench_db(db_path: Path, expected_ids: list[int]) -> d
         raise HarnessError(f"JankBench DB missing workloads: {missing}")
 
     total_frames = 0
+    total_dropped = 0
     per_bench: dict[str, dict[str, object]] = {}
     for bname in sorted(expected_names):
         sub = [r for r in rows if r["name"] == bname and r["total_duration"] is not None]
-        durs = sorted(float(r["total_duration"]) for r in sub if 0.0 < float(r["total_duration"]) < 5000.0)
+        filtered = [r for r in sub if 0.0 < float(r["total_duration"]) < 5000.0]
+        durs = sorted(float(r["total_duration"]) for r in filtered)
         if len(durs) < (20 if bname == "Edit Text Input" else 200):
             raise HarnessError(f"too few frames for {bname}: {len(durs)}")
         n = len(durs)
+        dropped = len(sub) - len(filtered)
         total_frames += n
-        janks = sum(1 for r in sub if int(r["jank_frame"] or 0) > 0)
+        total_dropped += dropped
+        janks = sum(1 for r in filtered if int(r["jank_frame"] or 0) > 0)
         ge12 = sum(1 for d in durs if d >= 12.0)
 
         def pct(vals: list[float], q: float) -> float:
@@ -664,8 +668,13 @@ def parse_and_validate_jankbench_db(db_path: Path, expected_ids: list[int]) -> d
             "jank_frames": janks,
             "jank_pct": 100.0 * janks / n,
             "ge12_pct": 100.0 * ge12 / n,
+            "dropped_outlier_frames": dropped,
         }
-    return {"total_frames": total_frames, "workloads": per_bench}
+    return {
+        "total_frames": total_frames,
+        "dropped_outlier_frames": total_dropped,
+        "workloads": per_bench,
+    }
 
 
 def parse_and_validate_uibench_log(log_path: Path) -> dict[str, object]:

@@ -316,6 +316,7 @@ def summarize_jankbench_dir(jb_root: Path) -> dict[str, object]:
         total_frames_all = 0
         total_jank_all = 0
         total_ge12_all = 0
+        total_ge5s_dropped = 0
 
         for rd in run_dirs:
             db = rd / "BenchmarkResults.db"
@@ -328,10 +329,12 @@ def summarize_jankbench_dir(jb_root: Path) -> dict[str, object]:
 
             d_all, j_all = [], 0
             d_fl, j_fl = [], 0
+            ge5s_dropped = 0
             by_b: dict[str, tuple[list[float], int]] = {}
             for r in rows:
                 td = float(r["total_duration"])
                 if not (0.0 < td < 5000.0):
+                    ge5s_dropped += 1
                     continue
                 jf = 1 if int(r["jank_frame"] or 0) > 0 else 0
                 bname = str(r["name"])
@@ -353,6 +356,7 @@ def summarize_jankbench_dir(jb_root: Path) -> dict[str, object]:
             total_frames_all += len(d_all)
             total_jank_all += j_all
             total_ge12_all += sum(1 for x in d_all if x >= 12.0)
+            total_ge5s_dropped += ge5s_dropped
 
             run_pooled.append({
                 "run": int(rd.name.split("-")[-1]),
@@ -364,6 +368,7 @@ def summarize_jankbench_dir(jb_root: Path) -> dict[str, object]:
                 "jank_frames": j_all,
                 "jank_pct": 100.0 * j_all / len(d_all),
                 "ge12_pct": 100.0 * sum(1 for x in d_all if x >= 12.0) / len(d_all),
+                "ge5s_dropped": ge5s_dropped,
             })
             if d_fl:
                 run_fling.append({
@@ -411,6 +416,7 @@ def summarize_jankbench_dir(jb_root: Path) -> dict[str, object]:
                 "p99_ms": round(p99, 3), "p99_sd": round(p99_sd, 3),
                 "jank_pct": round(jk, 2), "jank_sd": round(jk_sd, 2),
                 "ge12_pct": round(g12, 2), "ge12_sd": round(g12_sd, 2),
+                "ge5s_dropped": int(sum(x.get("ge5s_dropped", 0) for x in rlist)),
             }
 
         out[pol] = {
@@ -423,6 +429,7 @@ def summarize_jankbench_dir(jb_root: Path) -> dict[str, object]:
             },
             "per_benchmark": {b: agg_runs(rs) for b, rs in per_bench_runs.items() if rs},
             "run_series": run_pooled,
+            "ge5s_dropped": total_ge5s_dropped,
         }
     return out
 
