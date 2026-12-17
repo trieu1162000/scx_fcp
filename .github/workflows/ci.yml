@@ -23,7 +23,8 @@ jobs:
         run: |
           # PR checkouts and tag pushes can point at a generated merge commit.
           # Validate the submitted branch head (second parent) rather than the
-          # generated "Merge ..." subject.
+          # generated "Merge ..." subject. check-public.py also skips generated
+          # merge subjects.
           if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
             git log -1 --format=%B HEAD^2 > /tmp/commit-msg
           else

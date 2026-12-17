@@ -64,6 +64,9 @@ MESSAGE_TEXT = re.compile(
 )
 MESSAGE_INTERNAL_CODES = re.compile(r"\b(?:M[0-9]|C[1-4][aAbB]?|W[1-4])\b")
 SUBJECT_RE = re.compile(r"^(Revert \".*\"|[a-z0-9][a-z0-9_./-]*: [A-Z0-9].*)$")
+MERGE_SUBJECT_RE = re.compile(
+    r"^Merge (?:pull request|branch|remote-tracking branch|tag|commit)\b"
+)
 BODY_SKIP_RE = re.compile(r"^https?://")
 
 
@@ -106,6 +109,8 @@ def check_message(text: str) -> list[str]:
     if not lines or not lines[0].strip():
         return ["commit message: empty subject"]
     subject = lines[0].rstrip()
+    if MERGE_SUBJECT_RE.match(subject):
+        return []
     if len(subject) > 72:
         errors.append(f"commit message: subject is {len(subject)} chars (max 72)")
     if subject.endswith("."):
