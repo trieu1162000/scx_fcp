@@ -712,7 +712,6 @@ static __always_inline void fcp_token_step(struct task_struct *p,
 
 	fcp_token_try_inherit(p, tctx, wake_flags, now, !was_root);
 	fcp_root_admit(p, tctx, now);
-	tctx->woke_peer = 0;
 	tctx->woke_same_tgid = 0;
 	tctx->consec_short_yields = 0;
 
