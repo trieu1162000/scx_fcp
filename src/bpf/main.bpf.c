@@ -42,6 +42,7 @@ volatile u64 stat_bg_enqueues;
 volatile u64 stat_fcp_tokens_issued;
 volatile u64 stat_fcp_tokens_inherited;
 volatile u64 stat_preempt_kicks;
+volatile u64 stat_preempt_kick_capped;
 volatile u64 stat_big_core_selections;
 volatile u64 stat_little_core_selections;
 volatile u64 stat_starvation_rescues;
@@ -1137,11 +1138,14 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 				struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(target_cpu);
 
 				if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL) {
-					cctx->last_kick_ns = now;
-					scx_bpf_kick_cpu(target_cpu,
-							 SCX_KICK_PREEMPT);
-					STAT_INC(stat_preempt_kicks);
-					return;
+					if (now >= cctx->last_kick_ns + 250000ULL) {
+						cctx->last_kick_ns = now;
+						scx_bpf_kick_cpu(target_cpu,
+								 SCX_KICK_PREEMPT);
+						STAT_INC(stat_preempt_kicks);
+						return;
+					}
+					STAT_INC(stat_preempt_kick_capped);
 				}
 			}
 

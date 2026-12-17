@@ -444,10 +444,11 @@ fn main() -> Result<()> {
                     bss.stat_bg_enqueues,
                 );
                 info!(
-                    "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} starvation_rescues={}",
+                    "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} kicks_capped={} starvation_rescues={}",
                     bss.stat_big_core_selections,
                     bss.stat_little_core_selections,
                     bss.stat_preempt_kicks,
+                    bss.stat_preempt_kick_capped,
                     bss.stat_starvation_rescues,
                 );
                 info!(

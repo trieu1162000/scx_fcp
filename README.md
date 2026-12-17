@@ -144,7 +144,7 @@ The default build prints eight cumulative counter lines every stats interval
 
 ```text
 [scx_fcp] tiers: critical=4183 interactive=100706 background=1593
-[scx_fcp] placement: select_big=7107 select_little=4967 preempt_kicks=932 starvation_rescues=89
+[scx_fcp] placement: select_big=7107 select_little=4967 preempt_kicks=932 kicks_capped=0 starvation_rescues=89
 [scx_fcp] roots: behavior=30 comm=0 pid=0 promotions=30 demotions=0 suppressed=1546 token_steps=12072
 [scx_fcp] tokens: issued=1765 inherited=1068 eligible=1268 sync=1667 same_tgid=7890 async_rejected=1785 depth_blocked=188 revoked=93 expired=1218
 [scx_fcp] first_big: hits=2833 misses=0 depth_counts=[1:768 2:207 3:55 4:24 5:14]
@@ -159,7 +159,8 @@ Field notes:
   critical/interactive tasks rerouted because no big CPU is allowed.
 - `placement`: `select_big` and `select_little` are `select_cpu` target
   classes, not final placement. `preempt_kicks` counts `SCX_KICK_PREEMPT`
-  requests. `starvation_rescues` counts background rescues.
+  requests. `kicks_capped` counts home-path preempt kicks suppressed by the
+  250 us cooldown. `starvation_rescues` counts background rescues.
 - `roots`: root promotions by source (`behavior`, `comm`, `pid`), total
   promotions and demotions, root admission suppressed by an active inherited
   token, and `token_steps` calls in `select_cpu`.
