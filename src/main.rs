@@ -78,63 +78,125 @@ fn read_sysfs_u64(path: &str) -> Option<u64> {
         .filter(|&v| v > 0)
 }
 
+fn parse_cpu_list(text: &str, nr_cpus: usize) -> Option<Vec<bool>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut online = vec![false; nr_cpus];
+    let mut any = false;
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let (start_text, end_text) = match part.split_once('-') {
+            Some((start, end)) => (start, end),
+            None => (part, part),
+        };
+        let start: usize = start_text.trim().parse().ok()?;
+        let end: usize = end_text.trim().parse().ok()?;
+        if start > end {
+            return None;
+        }
+        if start >= nr_cpus {
+            continue;
+        }
+        let end = end.min(nr_cpus - 1);
+        for cpu in start..=end {
+            online[cpu] = true;
+            any = true;
+        }
+    }
+    if any { Some(online) } else { None }
+}
+
+fn read_capacity_source<F>(nr_cpus: usize, online: &[bool], path: F) -> Option<Vec<u64>>
+where
+    F: Fn(usize) -> String,
+{
+    let mut caps = vec![0u64; nr_cpus];
+    let mut any = false;
+    for cpu in 0..nr_cpus {
+        if !online[cpu] {
+            continue;
+        }
+        let value = read_sysfs_u64(&path(cpu))?;
+        caps[cpu] = value;
+        any = true;
+    }
+    if any { Some(caps) } else { None }
+}
+
 fn detect_cpu_capacities(
     nr_cpus: usize,
     big_cpus_arg: &str,
     force_split: bool,
 ) -> Result<(Vec<u64>, Vec<u8>, Vec<bool>, u64)> {
-    let mut caps = vec![0u64; nr_cpus];
-    let mut is_big = vec![0u8; nr_cpus];
-    let mut online = vec![false; nr_cpus];
+    let online = fs::read_to_string("/sys/devices/system/cpu/online")
+        .ok()
+        .and_then(|text| parse_cpu_list(&text, nr_cpus))
+        .or_else(|| {
+            let mut detected = vec![false; nr_cpus];
+            let mut any = false;
+            for cpu in 0..nr_cpus {
+                let cpu_dir = format!("/sys/devices/system/cpu/cpu{}", cpu);
+                if !std::path::Path::new(&cpu_dir).exists() {
+                    continue;
+                }
+                let online_path = format!("{}/online", cpu_dir);
+                let is_online = match fs::read_to_string(&online_path) {
+                    Ok(content) => content.trim() != "0",
+                    Err(_) => true,
+                };
+                detected[cpu] = is_online;
+                any |= is_online;
+            }
+            if any { Some(detected) } else { None }
+        })
+        .unwrap_or_else(|| vec![true; nr_cpus]);
 
-    for cpu in 0..nr_cpus {
-        let cpu_dir = format!("/sys/devices/system/cpu/cpu{}", cpu);
-        if !std::path::Path::new(&cpu_dir).exists() {
-            continue;
-        }
-        let online_path = format!("{}/online", cpu_dir);
-        online[cpu] = match fs::read_to_string(&online_path) {
-            Ok(content) => content.trim() != "0",
-            Err(_) => true,
-        };
-    }
-    if !online.iter().any(|&o| o) {
-        online.fill(true);
-    }
+    let raw_caps = read_capacity_source(nr_cpus, &online, |cpu| {
+        format!(
+            "/sys/devices/system/cpu/cpu{}/cpu_capacity",
+            cpu
+        )
+    })
+    .or_else(|| {
+        read_capacity_source(nr_cpus, &online, |cpu| {
+            format!(
+                "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
+                cpu
+            )
+        })
+    })
+    .or_else(|| {
+        read_capacity_source(nr_cpus, &online, |cpu| {
+            format!(
+                "/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq",
+                cpu
+            )
+        })
+    })
+    .unwrap_or_else(|| vec![1024u64; nr_cpus]);
 
     let mut raw_max = 0u64;
     for cpu in 0..nr_cpus {
-        if !online[cpu] {
-            continue;
+        if online[cpu] {
+            raw_max = raw_max.max(raw_caps[cpu]);
         }
-        let raw = read_sysfs_u64(&format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", cpu))
-            .or_else(|| {
-                read_sysfs_u64(&format!(
-                    "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
-                    cpu
-                ))
-            })
-            .or_else(|| {
-                read_sysfs_u64(&format!(
-                    "/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq",
-                    cpu
-                ))
-            })
-            .unwrap_or(1024);
-        caps[cpu] = raw;
-        raw_max = raw_max.max(raw);
     }
 
+    let mut caps = vec![0u64; nr_cpus];
+    let mut is_big = vec![0u8; nr_cpus];
     let mut min_cap = u64::MAX;
     let mut max_cap = 0u64;
     for cpu in 0..nr_cpus {
         if !online[cpu] {
-            caps[cpu] = 0;
-            is_big[cpu] = 0;
             continue;
         }
         let val = if raw_max > 0 {
-            (((caps[cpu] as u128 * 1024) / raw_max as u128) as u64).max(1)
+            (((raw_caps[cpu] as u128 * 1024) / raw_max as u128) as u64).max(1)
         } else {
             1024
         };
