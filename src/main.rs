@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use libbpf_rs::{MapCore, MapFlags, OpenObject};
 use log::info;
@@ -78,63 +78,155 @@ fn read_sysfs_u64(path: &str) -> Option<u64> {
         .filter(|&v| v > 0)
 }
 
+fn duration_ns(flag: &str, us: u64) -> Result<u64> {
+    if us == 0 {
+        bail!("{flag} must be greater than 0");
+    }
+    us.checked_mul(1000)
+        .ok_or_else(|| anyhow!("{flag} is too large: {us} us"))
+}
+
+fn parse_frame_pids(arg: &str) -> Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    let arg = arg.trim();
+    if arg.is_empty() {
+        return Ok(pids);
+    }
+    for token in arg.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            bail!("--frame-pids contains an empty PID token");
+        }
+        let pid: i32 = token
+            .parse()
+            .map_err(|_| anyhow!("invalid PID in --frame-pids: {token:?}"))?;
+        if pid <= 0 {
+            bail!("--frame-pids PID must be positive: {token:?}");
+        }
+        pids.push(pid as u32);
+    }
+    Ok(pids)
+}
+
+fn parse_cpu_list(text: &str, nr_cpus: usize) -> Option<Vec<bool>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut online = vec![false; nr_cpus];
+    let mut any = false;
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let (start_text, end_text) = match part.split_once('-') {
+            Some((start, end)) => (start, end),
+            None => (part, part),
+        };
+        let start: usize = start_text.trim().parse().ok()?;
+        let end: usize = end_text.trim().parse().ok()?;
+        if start > end {
+            return None;
+        }
+        if start >= nr_cpus {
+            continue;
+        }
+        let end = end.min(nr_cpus - 1);
+        for cpu in start..=end {
+            online[cpu] = true;
+            any = true;
+        }
+    }
+    if any { Some(online) } else { None }
+}
+
+fn read_capacity_source<F>(nr_cpus: usize, online: &[bool], path: F) -> Option<Vec<u64>>
+where
+    F: Fn(usize) -> String,
+{
+    let mut caps = vec![0u64; nr_cpus];
+    let mut any = false;
+    for cpu in 0..nr_cpus {
+        if !online[cpu] {
+            continue;
+        }
+        let value = read_sysfs_u64(&path(cpu))?;
+        caps[cpu] = value;
+        any = true;
+    }
+    if any { Some(caps) } else { None }
+}
+
 fn detect_cpu_capacities(
     nr_cpus: usize,
     big_cpus_arg: &str,
     force_split: bool,
 ) -> Result<(Vec<u64>, Vec<u8>, Vec<bool>, u64)> {
-    let mut caps = vec![0u64; nr_cpus];
-    let mut is_big = vec![0u8; nr_cpus];
-    let mut online = vec![false; nr_cpus];
+    let online = fs::read_to_string("/sys/devices/system/cpu/online")
+        .ok()
+        .and_then(|text| parse_cpu_list(&text, nr_cpus))
+        .or_else(|| {
+            let mut detected = vec![false; nr_cpus];
+            let mut any = false;
+            for cpu in 0..nr_cpus {
+                let cpu_dir = format!("/sys/devices/system/cpu/cpu{}", cpu);
+                if !std::path::Path::new(&cpu_dir).exists() {
+                    continue;
+                }
+                let online_path = format!("{}/online", cpu_dir);
+                let is_online = match fs::read_to_string(&online_path) {
+                    Ok(content) => content.trim() != "0",
+                    Err(_) => true,
+                };
+                detected[cpu] = is_online;
+                any |= is_online;
+            }
+            if any { Some(detected) } else { None }
+        })
+        .unwrap_or_else(|| vec![true; nr_cpus]);
 
-    for cpu in 0..nr_cpus {
-        let cpu_dir = format!("/sys/devices/system/cpu/cpu{}", cpu);
-        if !std::path::Path::new(&cpu_dir).exists() {
-            continue;
-        }
-        let online_path = format!("{}/online", cpu_dir);
-        online[cpu] = match fs::read_to_string(&online_path) {
-            Ok(content) => content.trim() != "0",
-            Err(_) => true,
-        };
-    }
-    if !online.iter().any(|&o| o) {
-        online.fill(true);
-    }
+    let raw_caps = read_capacity_source(nr_cpus, &online, |cpu| {
+        format!(
+            "/sys/devices/system/cpu/cpu{}/cpu_capacity",
+            cpu
+        )
+    })
+    .or_else(|| {
+        read_capacity_source(nr_cpus, &online, |cpu| {
+            format!(
+                "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
+                cpu
+            )
+        })
+    })
+    .or_else(|| {
+        read_capacity_source(nr_cpus, &online, |cpu| {
+            format!(
+                "/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq",
+                cpu
+            )
+        })
+    })
+    .unwrap_or_else(|| vec![1024u64; nr_cpus]);
 
     let mut raw_max = 0u64;
     for cpu in 0..nr_cpus {
-        if !online[cpu] {
-            continue;
+        if online[cpu] {
+            raw_max = raw_max.max(raw_caps[cpu]);
         }
-        let raw = read_sysfs_u64(&format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", cpu))
-            .or_else(|| {
-                read_sysfs_u64(&format!(
-                    "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
-                    cpu
-                ))
-            })
-            .or_else(|| {
-                read_sysfs_u64(&format!(
-                    "/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq",
-                    cpu
-                ))
-            })
-            .unwrap_or(1024);
-        caps[cpu] = raw;
-        raw_max = raw_max.max(raw);
     }
 
+    let mut caps = vec![0u64; nr_cpus];
+    let mut is_big = vec![0u8; nr_cpus];
     let mut min_cap = u64::MAX;
     let mut max_cap = 0u64;
     for cpu in 0..nr_cpus {
         if !online[cpu] {
-            caps[cpu] = 0;
-            is_big[cpu] = 0;
             continue;
         }
         let val = if raw_max > 0 {
-            (((caps[cpu] as u128 * 1024) / raw_max as u128) as u64).max(1)
+            (((raw_caps[cpu] as u128 * 1024) / raw_max as u128) as u64).max(1)
         } else {
             1024
         };
@@ -146,27 +238,31 @@ fn detect_cpu_capacities(
     let has_asymmetric_sysfs = max_cap > min_cap && min_cap < u64::MAX;
 
     if !big_cpus_arg.trim().is_empty() {
-        for cpu in 0..nr_cpus {
-            caps[cpu] = if online[cpu] { 446 } else { 0 };
-            is_big[cpu] = 0;
-        }
-        let mut matched_any = false;
+        let mut selected = vec![false; nr_cpus];
         for tok in big_cpus_arg.split(',') {
-            if let Ok(c) = tok.trim().parse::<usize>()
-                && c < nr_cpus
-                && online[c]
-            {
-                caps[c] = 1024;
-                is_big[c] = 1;
-                matched_any = true;
+            let tok = tok.trim();
+            let cpu: usize = tok
+                .parse()
+                .map_err(|_| anyhow!("invalid CPU ID in --big-cpus: {tok:?}"))?;
+            if cpu >= nr_cpus {
+                bail!("--big-cpus CPU {cpu} is out of range 0..{nr_cpus}");
             }
+            if !online[cpu] {
+                bail!("--big-cpus CPU {cpu} is offline");
+            }
+            selected[cpu] = true;
         }
-        if !matched_any {
-            bail!(
-                "--big-cpus {:?} did not match any online CPU in 0..{}",
-                big_cpus_arg,
-                nr_cpus
-            );
+        for cpu in 0..nr_cpus {
+            if !online[cpu] {
+                caps[cpu] = 0;
+                is_big[cpu] = 0;
+            } else if selected[cpu] {
+                caps[cpu] = 1024;
+                is_big[cpu] = 1;
+            } else {
+                caps[cpu] = 446;
+                is_big[cpu] = 0;
+            }
         }
         max_cap = 1024;
     } else if has_asymmetric_sysfs {
@@ -234,6 +330,12 @@ fn main() -> Result<()> {
     let (caps, is_big, online, max_cap) =
         detect_cpu_capacities(nr_cpus, &opts.big_cpus, opts.force_split)?;
 
+    let frame_budget_ns = duration_ns("--frame-budget-us", opts.frame_budget_us)?;
+    let slice_crit_ns = duration_ns("--slice-crit-us", opts.slice_crit_us)?;
+    let slice_intr_ns = duration_ns("--slice-intr-us", opts.slice_intr_us)?;
+    let slice_bg_ns = duration_ns("--slice-bg-us", opts.slice_bg_us)?;
+    let frame_pids = parse_frame_pids(&opts.frame_pids)?;
+
     let mut open_object = MaybeUninit::<OpenObject>::uninit();
     let skel_builder = BpfSkelBuilder::default();
     let open_opts = opts.libbpf.clone().into_bpf_open_opts();
@@ -241,10 +343,10 @@ fn main() -> Result<()> {
 
     if let Some(rodata) = open_skel.maps.rodata_data.as_mut() {
         rodata.nr_cpu_ids = nr_cpus as u32;
-        rodata.frame_budget_ns = opts.frame_budget_us * 1000;
-        rodata.slice_crit_ns = opts.slice_crit_us * 1000;
-        rodata.slice_intr_ns = opts.slice_intr_us * 1000;
-        rodata.slice_bg_ns = opts.slice_bg_us * 1000;
+        rodata.frame_budget_ns = frame_budget_ns;
+        rodata.slice_crit_ns = slice_crit_ns;
+        rodata.slice_intr_ns = slice_intr_ns;
+        rodata.slice_bg_ns = slice_bg_ns;
 
         let mut big_list: Vec<u8> = Vec::new();
         let mut little_list: Vec<u8> = Vec::new();
@@ -298,23 +400,22 @@ fn main() -> Result<()> {
 
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
 
-    if !opts.frame_pids.trim().is_empty() {
-        for tok in opts.frame_pids.split(',') {
-            if let Ok(pid) = tok.trim().parse::<u32>() {
-                let val: u8 = 1;
-                let _ = skel.maps.frame_root_pids.update(
-                    &pid.to_ne_bytes(),
-                    &val.to_ne_bytes(),
-                    MapFlags::ANY,
-                );
-            }
-        }
+    for pid in frame_pids {
+        let val: u8 = 1;
+        skel.maps.frame_root_pids.update(
+            &pid.to_ne_bytes(),
+            &val.to_ne_bytes(),
+            MapFlags::ANY,
+        )
+        .with_context(|| format!("failed to register frame PID {pid}"))?;
     }
 
     let struct_ops = scx_ops_attach!(skel, fcp_ops)?;
+    let profile_name = build_profile.unwrap_or("default");
     info!(
-        "scx_fcp {} attached: nr_cpus={} frame_budget={}us big_cores={:?} capacities={:?}",
+        "scx_fcp {} attached: profile={} nr_cpus={} frame_budget={}us big_cores={:?} capacities={:?}",
         build_id::full_version(env!("CARGO_PKG_VERSION")),
+        profile_name,
         nr_cpus,
         opts.frame_budget_us,
         is_big,
@@ -335,18 +436,22 @@ fn main() -> Result<()> {
 
         if let Some(bss) = skel.maps.bss_data.as_mut() {
             if opts.stats_interval_s > 0 && (ticks % (opts.stats_interval_s * 10) == 0) {
+                /* Cumulative since attach; see README "Telemetry" for field semantics. */
                 info!(
-                    "[scx_fcp] crit={} intr={} bg={} big={} little={} preempt_kicks={} rescues={}",
-                    bss.stat_crit_dispatches,
-                    bss.stat_intr_dispatches,
-                    bss.stat_bg_dispatches,
-                    bss.stat_big_core_placements,
-                    bss.stat_little_core_placements,
+                    "[scx_fcp] tiers: critical={} interactive={} background={}",
+                    bss.stat_crit_enqueues,
+                    bss.stat_intr_enqueues,
+                    bss.stat_bg_enqueues,
+                );
+                info!(
+                    "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} starvation_rescues={}",
+                    bss.stat_big_core_selections,
+                    bss.stat_little_core_selections,
                     bss.stat_preempt_kicks,
                     bss.stat_starvation_rescues,
                 );
                 info!(
-                    "[scx_fcp] roots beh={} comm={} pid={} prom={} demote={} suppressed={} token_sel={} token_enq={}",
+                    "[scx_fcp] roots: behavior={} comm={} pid={} promotions={} demotions={} suppressed={} token_steps={}",
                     bss.stat_root_src_behavior,
                     bss.stat_root_src_comm,
                     bss.stat_root_src_pid,
@@ -354,47 +459,52 @@ fn main() -> Result<()> {
                     bss.stat_root_demotions,
                     bss.stat_root_downstream_suppressed,
                     bss.stat_token_select_calls,
-                    bss.stat_token_enqueue_calls,
                 );
                 info!(
-                    "[scx_fcp] token issued={} inherited={} edges elig={} inh={} sync={} tgid={} async_rej={} depth_block={} revoke={} expire={} first_big={}/{} depth_hist={:?}",
+                    "[scx_fcp] tokens: issued={} inherited={} eligible={} sync={} same_tgid={} async_rejected={} depth_blocked={} revoked={} expired={}",
                     bss.stat_fcp_tokens_issued,
                     bss.stat_fcp_tokens_inherited,
                     bss.stat_edges_eligible,
-                    bss.stat_edges_inherited,
                     bss.stat_edges_sync_flag,
                     bss.stat_edges_same_tgid,
                     bss.stat_edges_async_rejected,
                     bss.stat_depth_regress_blocked,
                     bss.stat_token_revocations,
                     bss.stat_token_expiry,
-                    bss.stat_first_big_hits,
-                    bss.stat_first_big_misses,
-                    bss.stat_depth_hist,
                 );
                 info!(
-                    "[scx_fcp] tune cooldown_blocks={} edge_budget_rej={} tgid_window_rej={} kick_capped={}",
+                    "[scx_fcp] first_big: hits={} misses={} depth_counts=[1:{} 2:{} 3:{} 4:{} 5:{}]",
+                    bss.stat_first_big_hits,
+                    bss.stat_first_big_misses,
+                    bss.stat_depth_hist[0],
+                    bss.stat_depth_hist[1],
+                    bss.stat_depth_hist[2],
+                    bss.stat_depth_hist[3],
+                    bss.stat_depth_hist[4],
+                );
+                info!(
+                    "[scx_fcp] tuning: cooldown_blocks={} fanout_rejected={} tgid_window_rejected={}",
                     bss.stat_root_cooldown_blocks,
                     bss.stat_edges_budget_rejected,
                     bss.stat_edges_tgid_window_rejected,
-                    bss.stat_preempt_kick_capped,
                 );
                 info!(
-                    "[scx_fcp] enq pick_calls={} idle_kicks={} preempt_kicks={} no_target={}",
+                    "[scx_fcp] enqueue: target_picks={} idle_kicks={} preempt_kicks={} no_target={}",
                     bss.stat_enq_pick_calls,
                     bss.stat_enq_idle_kicks,
                     bss.stat_enq_preempt_kicks,
                     bss.stat_enq_no_target,
                 );
-                let avg_budget = if bss.stat_root_budget_uses > 0 {
-                    bss.stat_root_budget_sum_ns / bss.stat_root_budget_uses
+                let avg_budget_ms = if bss.stat_fcp_tokens_issued > 0 {
+                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64
+                        / 1_000_000.0
                 } else {
-                    0
+                    0.0
                 };
                 info!(
-                    "[scx_fcp] ltpo root_budget_uses={} avg_budget_ns={}",
-                    bss.stat_root_budget_uses,
-                    avg_budget,
+                    "[scx_fcp] ltpo: root_budget_uses={} avg_budget_ms={:.3}",
+                    bss.stat_fcp_tokens_issued,
+                    avg_budget_ms,
                 );
             }
         }

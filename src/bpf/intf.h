@@ -50,35 +50,4 @@ struct fcp_cpu_ctx {
 	u64 last_kick_ns;
 };
 
-struct fcp_stats {
-	u64 nr_crit_dispatches;
-	u64 nr_intr_dispatches;
-	u64 nr_bg_dispatches;
-	u64 nr_fcp_tokens_issued;
-	u64 nr_fcp_tokens_inherited;
-	u64 nr_preempt_kicks;
-	u64 nr_big_core_placements;
-	u64 nr_little_core_placements;
-	u64 nr_starvation_rescues;
-	u64 nr_root_src_behavior;
-	u64 nr_root_src_comm;
-	u64 nr_root_src_pid;
-	u64 nr_root_promotions;
-	u64 nr_root_demotions;
-	u64 nr_root_downstream_suppressed;
-	u64 nr_token_select_calls;
-	u64 nr_token_enqueue_calls;
-	u64 nr_edges_eligible;
-	u64 nr_edges_inherited;
-	u64 nr_edges_sync_flag;
-	u64 nr_edges_same_tgid;
-	u64 nr_edges_async_rejected;
-	u64 nr_depth_regress_blocked;
-	u64 nr_token_revocations;
-	u64 nr_token_expiry;
-	u64 nr_first_big_hits;
-	u64 nr_first_big_misses;
-	u64 nr_depth_hist[MAX_FCP_DEPTH + 1];
-};
-
 #endif /* __FCP_INTF_H */

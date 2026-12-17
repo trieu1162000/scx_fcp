@@ -56,6 +56,8 @@ case "$POLICY" in
     scx_fcp_named) BIN=scx_fcp_named; OPS=fcp_nh ;;
     scx_fcp_behavioral|scx_fcp_zh)
         BIN=scx_fcp_behavioral; OPS=fcp_zh ;;
+    scx_fcp_notoken) BIN=scx_fcp_notoken; OPS=fcp_nt ;;
+    scx_fcp_nofanout) BIN=scx_fcp_nofanout; OPS=fcp_nf ;;
     scx_lavd) BIN=scx_lavd; OPS=lavd ;;
     scx_p2dq|scx_p2dq_pelt_off)
         BIN=scx_p2dq; ARGS="--enable-pelt false"; OPS=p2dq ;;
@@ -93,7 +95,7 @@ wait_device() {
 
 kill_stale() {
     local name pid pids
-    for name in scx_fcp scx_fcp_named scx_fcp_behavioral scx_lavd scx_p2dq; do
+    for name in scx_fcp scx_fcp_named scx_fcp_behavioral scx_fcp_notoken scx_fcp_nofanout scx_lavd scx_p2dq; do
         pid=$(sh_ "pidof $name" | tr -d '\r')
         [ -n "$pid" ] && sh_ "kill -15 $pid" >/dev/null 2>&1 || true
     done
@@ -156,6 +158,7 @@ push_binary() {
 
 start_scheduler() {
     [ -n "$BIN" ] || return 0
+    [ -n "$OPS" ] || die "OPS is required for scheduler binary $BIN"
     local st
     st=$(state)
     if [ "$st" != disabled ]; then
@@ -173,7 +176,7 @@ start_scheduler() {
         st=$(state)
         local o
         o=$(ops)
-        if [ "$st" = enabled ] && printf '%s' "$o" | grep -q "$OPS"; then
+        if [ "$st" = enabled ] && [ "$o" = "$OPS" ]; then
             sh_ "cat $remote_log" > "$OUT/scheduler.log" 2>/dev/null || true
             log "scheduler enabled ops=$o"
             return 0

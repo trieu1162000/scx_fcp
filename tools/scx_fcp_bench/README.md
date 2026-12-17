@@ -7,8 +7,8 @@ frame percentiles, 60/90 Hz jank rates, approximate CPU placement, and
 critical-path CPU time.
 
 The energy field is an estimate based on configurable little/big power
-coefficients. It is not a hardware power measurement. For paper results,
-replace it with INA231, Monsoon, or a Cuttlefish host power measurement.
+coefficients. It is not a hardware power measurement. For hardware power,
+replace it with INA231, Monsoon, or a Cuttlefish host measurement.
 
 Build and run locally:
 

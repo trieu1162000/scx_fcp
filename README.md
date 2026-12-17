@@ -14,7 +14,7 @@ observed VSYNC-like wakeup periodicity (while optionally supporting explicit
 AOSP display-service and PID hints in the `named` and `oracle` profiles).
 Admitted roots mint a bounded critical-path token that propagates across
 synchronous IPC (`SCX_WAKE_SYNC`) and tight same-process (`TGID`) handoffs. All
-fast-path scheduling decisions execute in BPF (`src/bpf/main.bpf.c`); the
+fast-path scheduling decisions execute in BPF (`src/bpf/main.bpf.c`). The
 userspace loader (`src/main.rs`) discovers online CPU capacity topology,
 populates BPF `.rodata`, optionally registers explicit frame-root PIDs, attaches
 the scheduler via `bpf_struct_ops`, and reports runtime counters.
@@ -53,9 +53,9 @@ background work, whereas LITTLE cores isolate background execution.
 _Animated dataflow: one frame through root admission, bounded token inheritance,
 and slack-ordered dispatch. The red boundary marks the VSYNC budget._
 
-The mechanisms are lightweight: admission uses only wakeup behavior
-and causal structure; the token is bounded in time and depth; and dispatch uses
-remaining frame slack and CPU capacity. No app instrumentation, framework hook,
+The mechanisms are lightweight. Admission uses only wakeup behavior and causal
+structure. The token is bounded in time and depth. Dispatch uses remaining
+frame slack and CPU capacity. No app instrumentation, framework hook,
 or per-task PELT model is required.
 
 ## Build variants
@@ -74,12 +74,12 @@ ablations are un-confounded by comm/PID hints): `SCX_FCP_NO_TOKEN=1`
 `SCX_FCP_NO_FANOUT_CAP=1` (`scx_fcp_nofanout`, ops `fcp_nf`, disables the
 per-burst same-TGID fan-out cap).
 
-## Platform scope
+## Platform
 
 - **Android Cuttlefish** (4/8/16/32 vCPU): Android 16 GKI `6.12.74` (prebuilt
-  `boot.img`) and mainline `7.2.0-rc9`; `x86_64`.
+  `boot.img`) and mainline `7.2.0-rc9`, `x86_64`.
 - **Qualcomm SA8155P** (4+3+1 Kryo 485): Android 14 GKI `6.1.145` with the
-  `sched_ext` backport; `aarch64`;
+  `sched_ext` backport, `aarch64`, using
   [`scx-6.1`](https://github.com/trieu1162000/scx-6.1).
 
 ## Use cases
@@ -95,20 +95,21 @@ enforcement via `cpu.max`.
 ## Options
 
 - `-f`, `--frame-budget-us`: fallback/ceiling frame budget in microseconds
-  (default `16667` for 60 Hz; adaptive LTPO clamping covers `5555..16667 us` for
-  `60–180 Hz` panels, while explicit `-f > 16667` raises the upper bound for
-  slower automotive/embedded displays).
+  (default `16667` for 60 Hz). Adaptive LTPO clamping covers `5555..16667 us`
+  for `60–180 Hz` panels. An explicit `-f > 16667` raises the upper bound for
+  slower automotive and embedded displays.
 - `-c`, `--slice-crit-us`: critical slice in microseconds (default `2000`).
 - `-i`, `--slice-intr-us`: interactive slice in microseconds (default `3000`).
 - `-b`, `--slice-bg-us`: background slice in microseconds (default `500`).
-- `--big-cpus`: comma-separated big or Prime CPU IDs (e.g.
-  `--big-cpus 16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31`). If omitted,
-  auto-detects online CPU capacity topology from sysfs.
+- `--big-cpus`: comma-separated big or Prime CPU IDs, for example
+  `--big-cpus 16,17,...,31`. Pass the actual IDs. The option does not expand
+  ranges. If omitted, the loader auto-detects online capacity topology from
+  sysfs.
 - `--force-split`: force a 50/50 LITTLE/big split across online CPUs when sysfs
   capacity is uniform (synthetic VM stress mode).
 - `--frame-pids`: comma-separated thread IDs added to `frame_root_pids`
-  (supported only in `named` and `oracle` builds; rejected in `default`,
-  `zero-hint`, `no-token`, and `no-fanout` builds).
+  (supported only in `named` and `oracle` builds). The `default`, `zero-hint`,
+  `no-token`, and `no-fanout` builds reject it.
 - `-s`, `--stats-interval-s`: telemetry print interval in seconds (default `2`,
   `0` disables periodic printing).
 
@@ -138,18 +139,49 @@ from the big/LITTLE rings. The resulting arrays and `max_cpu_cap` /
 
 ## Telemetry
 
-The default build prints four counter lines every stats interval (`2 s` by
-default):
+The default build prints eight cumulative counter lines every stats interval
+(`2 s` by default). Example from one run:
 
 ```text
-[scx_fcp] crit=... intr=... bg=... big=... little=... preempt_kicks=... rescues=...
-[scx_fcp] roots beh=... comm=... pid=... prom=... demote=... suppressed=... token_sel=... token_enq=...
-[scx_fcp] token issued=... inherited=... edges elig=... inh=... sync=... tgid=... async_rej=... depth_block=... revoke=... expire=... first_big=.../... depth_hist=...
-[scx_fcp] tune cooldown_blocks=... edge_budget_rej=... tgid_window_rej=... kick_capped=...
+[scx_fcp] tiers: critical=4183 interactive=100706 background=1593
+[scx_fcp] placement: select_big=7107 select_little=4967 preempt_kicks=932 starvation_rescues=89
+[scx_fcp] roots: behavior=30 comm=0 pid=0 promotions=30 demotions=0 suppressed=1546 token_steps=12072
+[scx_fcp] tokens: issued=1765 inherited=1068 eligible=1268 sync=1667 same_tgid=7890 async_rejected=1785 depth_blocked=188 revoked=93 expired=1218
+[scx_fcp] first_big: hits=2833 misses=0 depth_counts=[1:768 2:207 3:55 4:24 5:14]
+[scx_fcp] tuning: cooldown_blocks=0 fanout_rejected=3484 tgid_window_rejected=1087
+[scx_fcp] enqueue: target_picks=13 idle_kicks=1 preempt_kicks=2 no_target=10
+[scx_fcp] ltpo: root_budget_uses=1765 avg_budget_ms=15.247
 ```
 
-The counter sources are in [`src/main.rs`](src/main.rs); `-s 0` disables
-periodic printing.
+Field notes:
+
+- `tiers`: queue insertion events by tier. `background` also counts
+  critical/interactive tasks rerouted because no big CPU is allowed.
+- `placement`: `select_big` and `select_little` are `select_cpu` target
+  classes, not final placement. `preempt_kicks` counts `SCX_KICK_PREEMPT`
+  requests. `starvation_rescues` counts background rescues.
+- `roots`: root promotions by source (`behavior`, `comm`, `pid`), total
+  promotions and demotions, root admission suppressed by an active inherited
+  token, and `token_steps` calls in `select_cpu`.
+- `tokens`: `issued` counts root epochs, `inherited` counts successful
+  inheritances, and `eligible` counts edges that passed the wakeup gates.
+  `sync` and `same_tgid` classify edges, `async_rejected` counts cross-process
+  non-sync wakes, `depth_blocked` counts depth regressions, and `revoked` and
+  `expired` count token lifetime ends.
+- `first_big`: first critical `select_cpu` target class after promotion,
+  inheritance, or root-token issue. `depth_counts` counts successful
+  inheritances by depth 1 to 5.
+- `tuning`: behavioral promotions blocked by cooldown, fan-out cap rejections,
+  and same-TGID window rejections.
+- `enqueue`: critical-wakeup fallback target picks, idle kicks, preempt kicks,
+  and calls with no target. Its `preempt_kicks` is a subset of the `placement`
+  preempt count.
+- `ltpo`: root budget samples and their mean effective budget in milliseconds.
+  The mean is zero when no root budget has been recorded.
+
+All counters are cumulative since attach and global across CPUs. They count
+scheduler events, not application frames. The sources are in
+[`src/main.rs`](src/main.rs); `-s 0` disables periodic printing.
 
 ## Kernel requirements
 
@@ -164,22 +196,16 @@ setup, including the Cuttlefish boot override.
 
 ## Repository layout
 
-- `src/bpf/main.bpf.c`, `src/bpf/intf.h`: BPF `sched_ext` implementation (root
-  admission, token propagation, tier placement).
-- `src/main.rs`, `build.rs`: userspace loader, topology discovery
-  (`libbpf_rs::num_possible_cpus()`), profile builder.
-- `scripts/build_static.sh`: builds static scheduler binaries (`scx_fcp`,
-  `scx_fcp_named`, `scx_fcp_behavioral`), baselines, and `fcp_frame_bench`.
-- `tools/scx_fcp_bench/`: synthetic 4-stage VSYNC display pipeline and
-  background-contention benchmark (`fcp_frame_bench`).
-- `tests/jankbench/`: standalone AOSP `JankBench` (`BM_ID=0..7`, `RUN_COUNT=10`)
-  runner and SQLite analyzer.
-- `tests/uibench/`: standalone AOSP `UiBenchJankTests` runner,
-  `GfxMonitor`/`PROFILEDATA` extractor, and aggregator.
-- `tests/synthetic/`: standalone `fcp_frame_bench` runner for host and Android
-  targets.
-- [`artifact/`](artifact/README.md): end-to-end artifact-evaluation reproduction
-  guide and orchestration pipeline (`artifact/pipeline.sh`).
+```text
+src/bpf/       BPF scheduler: root admission, token propagation, placement
+src/main.rs    userspace loader, topology discovery, counters
+build.rs       build profile selection and BPF skeleton generation
+scripts/       static build helpers and CI build
+tools/         fcp_frame_bench and schbench sources
+tests/         JankBench, UiBench, synthetic, link, and smoke tests
+artifact/      end-to-end campaign pipeline and reproduction guide
+.github/       CI workflow
+```
 
 ## Quick build and test
 
@@ -203,8 +229,8 @@ BIN_DIR=$PWD/build/bin SERIAL=127.0.0.1:6520 \
   tests/uibench/run_uibench.sh -p scx_fcp_behavioral -n 1 -r 10
 ```
 
-For complete environment setup, Cuttlefish `4/8/16/32`-vCPU launch, APK build
-instructions, validation rules, and full paper table reproduction, start at
+For environment setup, Cuttlefish `4/8/16/32`-vCPU launch, APK build
+instructions, validation rules, and campaign reproduction, start at
 **[`artifact/README.md`](artifact/README.md)**.
 
 ## FAQ
@@ -218,10 +244,11 @@ frame.
 
 **Does a token live forever?**
 
-No. It expires at the frame budget, and inheritance stops at depth 5. Non-root
-tokens are revoked after 4.0 ms of cumulative service or after a short preempted
-yield below 50 us; frame roots retain their token across preemption within the
-active frame epoch.
+No. It expires at the frame budget, and inheritance stops at depth 5. An
+inherited token is revoked after 4.0 ms of cumulative service. Any active
+token, including a frame root's, is revoked on a runnable stop shorter than
+50 us. A frame root keeps its token across preemption only when the preempted
+run lasted at least 50 us.
 
 **Does the scheduler use thermal debt or burst utilization?**
 
@@ -236,7 +263,7 @@ Use `--frame-pids TID` with the `named` (or `oracle`) build. The `default` and
 ## Scope and limitations
 
 **Dynamic refresh rates and decoupled queues.** `scx_fcp` adapts
-`B_frame` online across 60–180 Hz from each root's period EWMA; ultra-low
+`B_frame` online across 60–180 Hz from each root's period EWMA. Ultra-low
 LTPO idle refresh rates (1–24 Hz) remain future work. The policy tracks
 synchronous wakeups (`SCX_WAKE_SYNC`) and one sequential same-TGID handoff
 per burst, so decoupled asynchronous rings and GPU-bound backpressure (such as
@@ -252,9 +279,23 @@ preemption latency, and behavioral admission requires a two-frame promotion
 lock (`S_prom = 2`) before minting tokens on new threads.
 
 **Measurement envelope.** Multi-minute rail-level battery power and smartphone
-DynamIQ SoC evaluation remain future work; hardware guardrails cover 45 s
-contended runs on Qualcomm SA8155P (`cpu_capacity` discovery at attach time
-requires no hardcoded core map).
+DynamIQ SoC evaluation remain future work. Hardware guardrails cover 45 s
+contended runs on Qualcomm SA8155P. `cpu_capacity` discovery at attach time
+requires no hardcoded core map.
+
+## Issues
+
+Use the GitHub issue tracker for reproducible bugs and feature requests. A
+useful report includes the kernel release, platform or vCPU count, scheduler
+profile, exact command line, expected and actual behavior, and relevant
+scheduler or benchmark logs. Remove tokens, private paths, and device serials
+before posting.
+
+## Contributing
+
+Pull requests and discussions are welcome. Follow the existing code style,
+run `make check`, and include descriptive commit messages. Bug reports and
+proposals can be submitted in the GitHub issue tracker.
 
 ## Citation
 

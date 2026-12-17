@@ -33,7 +33,7 @@ Commands:
                              Options: --topo dl --runs 10 --quick --resume --out DIR
   guardrails [options]       Minimal MobiSys supplementary pass (~15 min: FPS, CPU Util, DVFS/Thermal, Throughput/Geekbench, Load Sweep)
                              Options: --runs 3 --duration 45 --out DIR
-  analyze DIR [--export DIR] Validate raw campaign(s), verify statistical invariants, and emit JSON/LaTeX summaries
+  analyze DIR Validate raw campaign(s), verify statistical invariants, and emit JSON summaries
   help                       Show this message
 EOF
 }

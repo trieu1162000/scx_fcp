@@ -1,10 +1,14 @@
 # `scx_fcp` Artifact Reproduction Guide
 
-Clean, deterministic reproduction pipeline for `scx_fcp`: multi-core scaling (`fcp_frame_bench` + `schbench`), AOSP `JankBench` (8 workloads), AOSP `UiBenchJankTests` (6 workloads), component ablation, and isolated `struct_ops` eBPF runtime overhead.
+Reproduction pipeline for `scx_fcp`. It covers multi-core scaling with
+`fcp_frame_bench` and `schbench`, AOSP `JankBench` (8 workloads), AOSP
+`UiBenchJankTests` (6 workloads), component ablation, and isolated
+`struct_ops` runtime overhead.
 
 ## Quick start
 
-1. Review [`artifact/config.env`](config.env) (`SCX_ROOT`, `CF_HOME`, `ANDROID_ADB_SERVER_PORT=5038` for Cuttlefish or `5037` for physical ARM64 device).
+1. Review [`artifact/config.env`](config.env). Set `SCX_ROOT` and `CF_HOME`.
+   Cuttlefish uses ADB port `5038`. The physical ARM64 device uses `5037`.
 2. Run from the repository root:
 
 ```bash
@@ -31,9 +35,9 @@ Clean, deterministic reproduction pipeline for `scx_fcp`: multi-core scaling (`f
 ./artifact/pipeline.sh analyze artifact/results/cf32_overhead_dl artifact/results/cf32_overhead_sym
 ```
 
-## Physical Qualcomm SA8155P (`arm64`, port `5037`, zero-reboot safe)
+## Physical Qualcomm SA8155P (`arm64`, ADB port `5037`)
 
-When the physical SA8155P board is connected on ADB server port `5037`, the harness runs without rebooting the device (preserving USB ADB connectivity):
+When the SA8155P board is connected on ADB server port `5037`:
 
 ```bash
 PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=1feeaa2f ./artifact/pipeline.sh build
@@ -46,6 +50,5 @@ PLATFORM=arm64 ./artifact/pipeline.sh analyze artifact/results/sa8155p_macro_10x
 ## Integrity & Reproducibility Guarantees
 
 - **Persistent Host Topology Verification**: On Cuttlefish (`PLATFORM=x86_64`), `scripts/harness.py` verifies every `crosvm_vcpu` thread's Linux scheduler policy (`SCHED_DEADLINE` `892us/2000us` on LITTLE half `0..C/2-1` and `SCHED_OTHER nice -10` on big half `C/2..C-1` for `dl`; `SCHED_OTHER nice 0` on all vCPUs for `sym`) **before and after every run**.
-- **One-Way `sched_proxy_exec` Ordering**: Kernel `sched_proxy_exec/enable` is a one-way static branch (`0 -> 1`). All non-proxy policies run round-robin interleaved first while `sched_proxy_exec == 0`, followed by `eevdf_proxy_exec` (`1`), with automatic guest reboot + host `SCHED_DEADLINE` restoration whenever resetting `1 -> 0`.
 - **Zero Timing Perturbation**: All latency campaigns enforce `kernel.bpf_stats_enabled=0`; eBPF callback cost is measured exclusively in isolated `overhead` campaigns.
 - **Forensic Audit**: `scripts/analyze.py` reads raw SQLite `ui_results` rows and `GfxMonitor` instrumentation outputs directly, verifying strict percentile monotonicity (`p50 <= p95 <= p99`) and exact frame counts.

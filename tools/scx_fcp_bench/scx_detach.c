@@ -16,7 +16,8 @@ static int sys_bpf(enum bpf_cmd cmd, union bpf_attr *attr, unsigned int size)
 int main(void)
 {
 	uint32_t id = 0;
-	int detached = 0;
+	int found_maps = 0;
+	int failed_deletes = 0;
 
 	for (;;) {
 		union bpf_attr next = {};
@@ -40,15 +41,24 @@ int main(void)
 		    info.type == BPF_MAP_TYPE_STRUCT_OPS) {
 			uint32_t zero = 0;
 			union bpf_attr del = {};
+			int rc;
+
+			found_maps++;
 			del.map_fd = fd;
 			del.key = (uintptr_t)&zero;
-			int rc = sys_bpf(BPF_MAP_DELETE_ELEM, &del, sizeof(del));
+			rc = sys_bpf(BPF_MAP_DELETE_ELEM, &del, sizeof(del));
+			int err = rc < 0 ? errno : 0;
+
 			printf("struct_ops map id=%u name=%s delete_rc=%d errno=%d\n",
-			       id, info.name, rc, rc < 0 ? errno : 0);
-			if (rc == 0)
-				detached++;
+			       id, info.name, rc, err);
+			if (rc < 0) {
+				failed_deletes++;
+				fprintf(stderr,
+					"scx_detach: failed to delete struct_ops map id=%u name=%s: %s (errno=%d)\n",
+					id, info.name, strerror(err), err);
+			}
 		}
 		close(fd);
 	}
-	return detached >= 0 ? 0 : 1;
+	return (found_maps > 0 && failed_deletes > 0) ? 1 : 0;
 }

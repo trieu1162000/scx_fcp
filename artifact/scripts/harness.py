@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Clean, deterministic benchmark harness for scx_fcp on Cuttlefish and ARM64 SoCs.
+"""Benchmark harness for scx_fcp on Cuttlefish and ARM64 devices.
 
-Eliminates legacy shell/heredoc duplication and guarantees:
+The harness verifies the host vCPU policy before and after each run, launches
+scheduler daemons by recorded PID, orders sched_proxy_exec resets, applies
+background contention, and keeps timing runs separate from BPF overhead runs.
+
 1. Host crosvm_vcpu SCHED_DEADLINE (dl) vs SCHED_OTHER (sym) verification before & after every run.
 2. Non-blocking daemon launch & exact pidof cleanup (immune to 15-char TASK_COMM_LEN truncation).
 3. One-way sched_proxy_exec sysfs ordering (all proxy=0 policies interleaved first, proxy=1 last,
@@ -12,6 +15,7 @@ Eliminates legacy shell/heredoc duplication and guarantees:
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
 import glob
 import hashlib
@@ -20,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -132,6 +137,13 @@ class TargetEnv:
         self.dl_period_ns = int(os.environ.get("DL_PERIOD_NS", "2000000"))
         self.log_path = log_path
         self.use_su = False
+        self._cleanup_done = False
+        atexit.register(self.cleanup)
+        try:
+            signal.signal(signal.SIGINT, self._signal_cleanup)
+            signal.signal(signal.SIGTERM, self._signal_cleanup)
+        except ValueError:
+            pass
 
     def log(self, msg: str) -> None:
         line = f"[{utc_now()}] {msg}"
@@ -139,6 +151,30 @@ class TargetEnv:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+    def _signal_cleanup(self, signum: int, _frame: object) -> None:
+        self.log(f"received signal {signum}; cleaning up")
+        self.cleanup()
+        raise SystemExit(128 + signum)
+
+    def cleanup(self) -> None:
+        if self._cleanup_done:
+            return
+        self._cleanup_done = True
+        try:
+            self.stop_all_daemons()
+        except Exception as exc:
+            try:
+                self.log(f"cleanup: stop daemons failed: {exc}")
+            except Exception:
+                pass
+        try:
+            self.set_bpf_stats(0)
+        except Exception as exc:
+            try:
+                self.log(f"cleanup: reset bpf_stats_enabled failed: {exc}")
+            except Exception:
+                pass
 
     def adb_cmd(self, *args: str) -> list[str]:
         return [self.adb_bin, "-P", self.adb_port, "-s", self.serial, *args]
@@ -599,15 +635,19 @@ def parse_and_validate_jankbench_db(db_path: Path, expected_ids: list[int]) -> d
         raise HarnessError(f"JankBench DB missing workloads: {missing}")
 
     total_frames = 0
+    total_dropped = 0
     per_bench: dict[str, dict[str, object]] = {}
     for bname in sorted(expected_names):
         sub = [r for r in rows if r["name"] == bname and r["total_duration"] is not None]
-        durs = sorted(float(r["total_duration"]) for r in sub if 0.0 < float(r["total_duration"]) < 5000.0)
+        filtered = [r for r in sub if 0.0 < float(r["total_duration"]) < 5000.0]
+        durs = sorted(float(r["total_duration"]) for r in filtered)
         if len(durs) < (20 if bname == "Edit Text Input" else 200):
             raise HarnessError(f"too few frames for {bname}: {len(durs)}")
         n = len(durs)
+        dropped = len(sub) - len(filtered)
         total_frames += n
-        janks = sum(1 for r in sub if int(r["jank_frame"] or 0) > 0)
+        total_dropped += dropped
+        janks = sum(1 for r in filtered if int(r["jank_frame"] or 0) > 0)
         ge12 = sum(1 for d in durs if d >= 12.0)
 
         def pct(vals: list[float], q: float) -> float:
@@ -628,8 +668,13 @@ def parse_and_validate_jankbench_db(db_path: Path, expected_ids: list[int]) -> d
             "jank_frames": janks,
             "jank_pct": 100.0 * janks / n,
             "ge12_pct": 100.0 * ge12 / n,
+            "dropped_outlier_frames": dropped,
         }
-    return {"total_frames": total_frames, "workloads": per_bench}
+    return {
+        "total_frames": total_frames,
+        "dropped_outlier_frames": total_dropped,
+        "workloads": per_bench,
+    }
 
 
 def parse_and_validate_uibench_log(log_path: Path) -> dict[str, object]:
@@ -935,6 +980,20 @@ def _run_is_valid_resume(env: TargetEnv, target_dir: Path) -> bool:
             return False
         if "topology" in freeze and "topology" in manifest and manifest["topology"] != freeze["topology"]:
             return False
+        if "runs" in freeze and "run" in manifest and int(manifest["run"]) > int(freeze["runs"]):
+            return False
+        if "policies" in freeze and "policy" in manifest and manifest["policy"] not in freeze["policies"]:
+            return False
+        if "frames" in freeze and "frames" in manifest and int(manifest["frames"]) != int(freeze["frames"]):
+            return False
+        if "stage_us" in freeze and "stage_us" in manifest and int(manifest["stage_us"]) != int(freeze["stage_us"]):
+            return False
+        if "rates" in freeze and "hz" in manifest and int(manifest["hz"]) not in [int(r) for r in freeze["rates"]]:
+            return False
+        if "stage_us_by_hz" in freeze and "hz" in manifest and "stage_us" in manifest:
+            expected_stage = freeze["stage_us_by_hz"].get(str(manifest["hz"]))
+            if expected_stage is not None and int(manifest["stage_us"]) != int(expected_stage):
+                return False
         return True
     except Exception:
         return False
@@ -993,6 +1052,15 @@ def rotate(items: list[str], r: int) -> list[str]:
 def write_freeze(out_dir: Path, env: TargetEnv, meta: dict[str, object], resume: bool = False) -> None:
     freeze_path = out_dir / "FREEZE.json"
     if resume and freeze_path.is_file():
+        try:
+            existing = json.loads(freeze_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise HarnessError(f"cannot read existing FREEZE.json: {exc}") from exc
+        for key in ("runs", "rates", "frames", "stage_us", "stage_us_by_hz", "policies"):
+            if key in existing and key in meta and existing[key] != meta[key]:
+                raise HarnessError(
+                    f"resume config mismatch for {key}: freeze={existing[key]!r} current={meta[key]!r}"
+                )
         return
     out_dir.mkdir(parents=True, exist_ok=True)
     bins = {}
@@ -1182,6 +1250,8 @@ def cmd_micro(args: argparse.Namespace) -> None:
                             (stage / "manifest.json").write_text(json.dumps({
                                 "mode": "micro", "policy": _pol, "run": _r, "platform": env.platform,
                                 "cpus": _cpus, "topology": _topo, "bg_workers": _bg, "iters_per_us": _iters,
+                                "frames": args.frames, "hz": args.hz, "stages": args.stages,
+                                "stage_us": args.stage_us, "suite": args.suite,
                                 "attached": att, "after_state": af, "vcpu_before": vb, "vcpu_after": va,
                             }, indent=2) + "\n", encoding="utf-8")
                             (stage / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
