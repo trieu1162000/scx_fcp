@@ -117,11 +117,6 @@ enum fcp_root_source {
 	FCP_ROOT_SRC_PID	= 3,
 };
 
-enum fcp_root_key {
-	FCP_ROOT_KEY_PID	= 1,
-	FCP_ROOT_KEY_COMM	= 2,
-};
-
 struct fcp_task_ctx {
 	u64 last_run_at_ns;
 	u64 last_sleep_at_ns;

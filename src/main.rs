@@ -401,7 +401,7 @@ fn main() -> Result<()> {
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
 
     for pid in frame_pids {
-        let val: u8 = 1;
+        let val: u8 = bpf_intf::fcp_root_key_FCP_ROOT_KEY_PID as u8;
         skel.maps.frame_root_pids.update(
             &pid.to_ne_bytes(),
             &val.to_ne_bytes(),
