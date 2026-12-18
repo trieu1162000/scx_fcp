@@ -401,7 +401,7 @@ fn main() -> Result<()> {
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
 
     for pid in frame_pids {
-        let val: u8 = 1;
+        let val: u8 = bpf_intf::fcp_root_key_FCP_ROOT_KEY_PID as u8;
         skel.maps.frame_root_pids.update(
             &pid.to_ne_bytes(),
             &val.to_ne_bytes(),
@@ -444,10 +444,11 @@ fn main() -> Result<()> {
                     bss.stat_bg_enqueues,
                 );
                 info!(
-                    "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} starvation_rescues={}",
+                    "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} kicks_capped={} starvation_rescues={}",
                     bss.stat_big_core_selections,
                     bss.stat_little_core_selections,
                     bss.stat_preempt_kicks,
+                    bss.stat_preempt_kick_capped,
                     bss.stat_starvation_rescues,
                 );
                 info!(

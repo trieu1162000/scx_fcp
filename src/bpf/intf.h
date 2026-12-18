@@ -38,6 +38,11 @@ enum fcp_consts {
 	FCP_TIER_NONE		= 3,
 };
 
+enum fcp_root_key {
+	FCP_ROOT_KEY_PID	= 1,
+	FCP_ROOT_KEY_COMM	= 2,
+};
+
 struct fcp_cpu_ctx {
 	u64 tot_runtime_ns;
 	u64 last_run_at_ns;

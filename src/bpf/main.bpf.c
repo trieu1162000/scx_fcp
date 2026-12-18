@@ -42,6 +42,7 @@ volatile u64 stat_bg_enqueues;
 volatile u64 stat_fcp_tokens_issued;
 volatile u64 stat_fcp_tokens_inherited;
 volatile u64 stat_preempt_kicks;
+volatile u64 stat_preempt_kick_capped;
 volatile u64 stat_big_core_selections;
 volatile u64 stat_little_core_selections;
 volatile u64 stat_starvation_rescues;
@@ -79,9 +80,22 @@ volatile u64 stat_root_budget_sum_ns;
  * Statistics are global .bss counters shared by every CPU. A plain ++ or +=
  * loses updates under concurrency; use the atomic builtin so the cumulative
  * telemetry remains exact. The returned old value is intentionally ignored.
+ *
+ * The update lives in one non-inlined helper on purpose: every call site
+ * costs a couple of instructions instead of a duplicated locked-RMW
+ * sequence. With inline atomics the verifier re-expands the sequence at all
+ * ~40 sites inside fcp_select_cpu's core-CPU loops; on asymmetric topologies
+ * (big/little rodata does not prune those loops) the program blows past the
+ * 1M instruction verifier limit and fails to load with -E2BIG. A BPF-to-BPF
+ * call is verified once as a subprogram with generic arguments, so call
+ * sites no longer multiply verifier state.
  */
-#define STAT_INC(name)		((void)__sync_fetch_and_add(&(name), 1))
-#define STAT_ADD(name, value)	((void)__sync_fetch_and_add(&(name), (value)))
+static __attribute__((noinline)) long fcp_stat_add(volatile u64 *p, u64 v)
+{
+	return (long)__sync_fetch_and_add(p, v);
+}
+#define STAT_INC(name)		(void)fcp_stat_add(&(name), 1)
+#define STAT_ADD(name, value)	(void)fcp_stat_add(&(name), (value))
 
 #define FCP_ROOT_SLEEP_GATE_NS		(1200ULL * NSEC_PER_USEC)
 #define FCP_ROOT_PERIOD_MIN_NS		(3500ULL * NSEC_PER_USEC)
@@ -101,11 +115,6 @@ enum fcp_root_source {
 	FCP_ROOT_SRC_BEHAVIOR	= 1,
 	FCP_ROOT_SRC_COMM	= 2,
 	FCP_ROOT_SRC_PID	= 3,
-};
-
-enum fcp_root_key {
-	FCP_ROOT_KEY_PID	= 1,
-	FCP_ROOT_KEY_COMM	= 2,
 };
 
 struct fcp_task_ctx {
@@ -178,7 +187,7 @@ static __always_inline u64 get_cpu_capacity(s32 cpu)
 	return (p && *p > 0) ? *p : FCP_CAP_SCALE;
 }
 
-static __always_inline bool task_allows_any_big_cpu(const struct task_struct *p)
+static __attribute__((noinline)) bool task_allows_any_big_cpu(const struct task_struct *p)
 {
 	s32 tcpu;
 
@@ -304,12 +313,18 @@ static __always_inline void fcp_depth_hist_inc(u32 depth)
 	}
 }
 
+/*
+ * Clear active token state. Keep token_epoch so revocation or expiry does
+ * not let a frame root start a new epoch on the next wake. A new epoch
+ * requires a real inter-frame block and the sleep gate in
+ * fcp_token_root_step(). Only a task that has never minted an epoch starts
+ * with token_epoch == 0.
+ */
 static __always_inline void fcp_token_clear(struct fcp_task_ctx *tctx)
 {
 	tctx->token_expire_ns = 0;
 	tctx->fcp_depth = 0;
 	tctx->token_service_ns = 0;
-	tctx->token_epoch = 0;
 	tctx->inherited_token = 0;
 	tctx->first_big_checked = 0;
 }
@@ -438,7 +453,7 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 	tctx->woke_peer = 0;
 }
 
-static __always_inline void fcp_root_admit(struct task_struct *p,
+static __attribute__((noinline)) void fcp_root_admit(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   u64 now)
 {
@@ -663,7 +678,9 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 
 /*
  * Root token issue. A new epoch starts after a real inter-frame block, never
- * after a preemption. Within an ongoing frame, only the deadline is refreshed.
+ * after a preemption. A task with no prior epoch (token_epoch == 0) starts its
+ * first token immediately. Within an ongoing frame, only the deadline is
+ * refreshed.
  */
 static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
 						u64 now)
@@ -699,7 +716,7 @@ static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
  * wake flags. enqueue no longer calls it and no longer fabricates
  * SCX_WAKE_SYNC.
  */
-static __always_inline void fcp_token_step(struct task_struct *p,
+static __attribute__((noinline)) void fcp_token_step(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   u64 wake_flags, u64 now)
 {
@@ -712,7 +729,6 @@ static __always_inline void fcp_token_step(struct task_struct *p,
 
 	fcp_token_try_inherit(p, tctx, wake_flags, now, !was_root);
 	fcp_root_admit(p, tctx, now);
-	tctx->woke_peer = 0;
 	tctx->woke_same_tgid = 0;
 	tctx->consec_short_yields = 0;
 
@@ -732,9 +748,11 @@ static __always_inline u32 fcp_task_weight(const struct task_struct *p)
 static __always_inline u64 fcp_get_dsq_vtime(const struct task_struct *p,
 					     const struct fcp_task_ctx *tctx)
 {
+	if (tctx)
+		return tctx->dsq_vtime;
 	if (bpf_core_field_exists(p->scx.dsq_vtime))
 		return p->scx.dsq_vtime;
-	return tctx ? tctx->dsq_vtime : vtime_now;
+	return vtime_now;
 }
 
 static __always_inline void fcp_set_dsq_vtime(struct task_struct *p,
@@ -745,6 +763,8 @@ static __always_inline void fcp_set_dsq_vtime(struct task_struct *p,
 		tctx->dsq_vtime = vtime;
 	if (bpf_ksym_exists(scx_bpf_task_set_dsq_vtime___new))
 		scx_bpf_task_set_dsq_vtime___new(p, vtime);
+	else if (bpf_core_field_exists(p->scx.dsq_vtime))
+		p->scx.dsq_vtime = vtime;
 }
 
 static __always_inline void fcp_set_task_slice(struct task_struct *p, u64 slice)
@@ -752,6 +772,8 @@ static __always_inline void fcp_set_task_slice(struct task_struct *p, u64 slice)
 #ifdef SCX_FCP_ANDROID_61
 	if (bpf_ksym_exists(scx_bpf_task_set_slice___new))
 		scx_bpf_task_set_slice___new(p, slice);
+	else if (bpf_core_field_exists(p->scx.slice))
+		p->scx.slice = slice;
 #else
 	scx_bpf_task_set_slice(p, slice);
 #endif
@@ -1089,6 +1111,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 		if (time_before(vtime, vtime_now))
 			vtime = vtime_now;
+		fcp_set_dsq_vtime(p, tctx, vtime);
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, slice,
 					 vtime, enq_flags);
 		STAT_INC(stat_bg_enqueues);
@@ -1131,11 +1154,14 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 				struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(target_cpu);
 
 				if (cctx && cctx->curr_tier != FCP_TIER_CRITICAL) {
-					cctx->last_kick_ns = now;
-					scx_bpf_kick_cpu(target_cpu,
-							 SCX_KICK_PREEMPT);
-					STAT_INC(stat_preempt_kicks);
-					return;
+					if (now >= cctx->last_kick_ns + 250000ULL) {
+						cctx->last_kick_ns = now;
+						scx_bpf_kick_cpu(target_cpu,
+								 SCX_KICK_PREEMPT);
+						STAT_INC(stat_preempt_kicks);
+						return;
+					}
+					STAT_INC(stat_preempt_kick_capped);
 				}
 			}
 
@@ -1169,6 +1195,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 		if (time_before(vtime, vtime_now))
 			vtime = vtime_now;
+		fcp_set_dsq_vtime(p, tctx, vtime);
 		scx_bpf_dsq_insert_vtime(p, FCP_DSQ_INTERACTIVE,
 					 slice_intr_ns, vtime,
 					 enq_flags);
@@ -1207,6 +1234,7 @@ void BPF_STRUCT_OPS(fcp_enqueue, struct task_struct *p, u64 enq_flags)
 
 	if (time_before(vtime, vtime_now))
 		vtime = vtime_now;
+	fcp_set_dsq_vtime(p, tctx, vtime);
 	u64 bg_slice = slice_bg_ns;
 	u64 bg_vtime = (tctx->consec_short_yields >= 8) ? vtime : (vtime + bg_slice);
 	scx_bpf_dsq_insert_vtime(p, FCP_DSQ_BACKGROUND, bg_slice,
@@ -1286,20 +1314,18 @@ void BPF_STRUCT_OPS(fcp_running, struct task_struct *p)
 	struct fcp_cpu_ctx *cctx = lookup_cpu_ctx(cpu);
 
 	if (tctx) {
-		u64 vt = fcp_get_dsq_vtime(p, tctx);
-
-		tctx->last_run_at_ns = now;
-		if (time_before(vtime_now, vt))
-			vtime_now = vt;
-	}
-
-	if (cctx && tctx) {
 		u32 tier = classify_task_tier(p, tctx, now);
 
-		cctx->last_run_at_ns = now;
-		cctx->curr_tier = tier;
-		cctx->curr_is_fcp = (tier == FCP_TIER_CRITICAL) ? 1 : 0;
-		cctx->curr_deadline_ns = tctx->fcp_deadline_ns;
+		tctx->last_run_at_ns = now;
+		if (tier != FCP_TIER_CRITICAL &&
+		    time_before(vtime_now, tctx->dsq_vtime))
+			vtime_now = tctx->dsq_vtime;
+		if (cctx) {
+			cctx->last_run_at_ns = now;
+			cctx->curr_tier = tier;
+			cctx->curr_is_fcp = (tier == FCP_TIER_CRITICAL) ? 1 : 0;
+			cctx->curr_deadline_ns = tctx->fcp_deadline_ns;
+		}
 	}
 }
 
@@ -1366,7 +1392,7 @@ void BPF_STRUCT_OPS(fcp_stopping, struct task_struct *p, bool runnable)
 		weight = 100;
 	u64 charge_ns = (tctx->consec_short_yields >= 2) ? 200000ULL : runtime_ns;
 	u64 delta_vtime = (charge_ns * 100) / weight;
-	fcp_set_dsq_vtime(p, tctx, fcp_get_dsq_vtime(p, tctx) + delta_vtime);
+	fcp_set_dsq_vtime(p, tctx, tctx->dsq_vtime + delta_vtime);
 
 	if (cctx) {
 		cctx->tot_runtime_ns += runtime_ns;
