@@ -54,7 +54,8 @@ tar -xzf cvd-host_package.tar.gz -C "$CF_HOME"
 ### Why the prebuilt `boot.img` (`6.12.74-android16`) works out of the box
 
 The prebuilt Cuttlefish `boot.img` carries Google's Android 16 GKI `6.12`
-kernel (`Linux 6.12.74-android16-6-g3ec022196c4e-ab15076761`), which **already
+kernel ([release builds](https://source.android.com/docs/core/architecture/kernel/gki-android16-6_12-release-builds),
+`Linux 6.12.74-android16-6-g3ec022196c4e-ab15076761`), which **already
 compiles in `sched_ext` and BTF**:
 
 ```text

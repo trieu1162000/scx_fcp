@@ -77,7 +77,8 @@ per-burst same-TGID fan-out cap).
 ## Platform
 
 - **Android Cuttlefish** (4/8/16/32 vCPU): Android 17 userspace with Android 16
-  GKI `6.12.74` (prebuilt `boot.img`) and mainline `7.2.0-rc9`, `x86_64`.
+  GKI `6.12.74` ([prebuilt `boot.img`](https://source.android.com/docs/core/architecture/kernel/gki-android16-6_12-release-builds))
+  and mainline `7.2.0-rc9`, `x86_64`.
 - **Qualcomm SA8155P** (4+3+1 Kryo 485): Android 14 GKI `6.1.145` with the
   `sched_ext` backport, `aarch64`, using
   [`scx-6.1`](https://github.com/trieu1162000/scx-6.1).
