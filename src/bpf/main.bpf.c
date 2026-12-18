@@ -80,9 +80,22 @@ volatile u64 stat_root_budget_sum_ns;
  * Statistics are global .bss counters shared by every CPU. A plain ++ or +=
  * loses updates under concurrency; use the atomic builtin so the cumulative
  * telemetry remains exact. The returned old value is intentionally ignored.
+ *
+ * The update lives in one non-inlined helper on purpose: every call site
+ * costs a couple of instructions instead of a duplicated locked-RMW
+ * sequence. With inline atomics the verifier re-expands the sequence at all
+ * ~40 sites inside fcp_select_cpu's core-CPU loops; on asymmetric topologies
+ * (big/little rodata does not prune those loops) the program blows past the
+ * 1M instruction verifier limit and fails to load with -E2BIG. A BPF-to-BPF
+ * call is verified once as a subprogram with generic arguments, so call
+ * sites no longer multiply verifier state.
  */
-#define STAT_INC(name)		((void)__sync_fetch_and_add(&(name), 1))
-#define STAT_ADD(name, value)	((void)__sync_fetch_and_add(&(name), (value)))
+static __attribute__((noinline)) long fcp_stat_add(volatile u64 *p, u64 v)
+{
+	return (long)__sync_fetch_and_add(p, v);
+}
+#define STAT_INC(name)		(void)fcp_stat_add(&(name), 1)
+#define STAT_ADD(name, value)	(void)fcp_stat_add(&(name), (value))
 
 #define FCP_ROOT_SLEEP_GATE_NS		(1200ULL * NSEC_PER_USEC)
 #define FCP_ROOT_PERIOD_MIN_NS		(3500ULL * NSEC_PER_USEC)
@@ -179,7 +192,7 @@ static __always_inline u64 get_cpu_capacity(s32 cpu)
 	return (p && *p > 0) ? *p : FCP_CAP_SCALE;
 }
 
-static __always_inline bool task_allows_any_big_cpu(const struct task_struct *p)
+static __attribute__((noinline)) bool task_allows_any_big_cpu(const struct task_struct *p)
 {
 	s32 tcpu;
 
@@ -445,7 +458,7 @@ static __always_inline void fcp_root_admit_behavior(struct fcp_task_ctx *tctx,
 	tctx->woke_peer = 0;
 }
 
-static __always_inline void fcp_root_admit(struct task_struct *p,
+static __attribute__((noinline)) void fcp_root_admit(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   u64 now)
 {
@@ -708,7 +721,7 @@ static __always_inline void fcp_token_root_step(struct fcp_task_ctx *tctx,
  * wake flags. enqueue no longer calls it and no longer fabricates
  * SCX_WAKE_SYNC.
  */
-static __always_inline void fcp_token_step(struct task_struct *p,
+static __attribute__((noinline)) void fcp_token_step(struct task_struct *p,
 					   struct fcp_task_ctx *tctx,
 					   u64 wake_flags, u64 now)
 {
