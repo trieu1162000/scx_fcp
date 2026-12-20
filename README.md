@@ -113,6 +113,8 @@ enforcement via `cpu.max`.
   `no-token`, and `no-fanout` builds reject it.
 - `-s`, `--stats-interval-s`: telemetry print interval in seconds (default `2`,
   `0` disables periodic printing).
+- `--log-level`: logging verbosity (`off`, `error`, `warn`, `info`, `debug`,
+  `trace`; default `info`, also read from `SCX_FCP_LOG_LEVEL`).
 
 ## Topology discovery
 

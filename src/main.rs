@@ -27,6 +27,20 @@ use scx_utils::try_set_rlimit_infinity;
 use scx_utils::uei_exited;
 use scx_utils::uei_report;
 
+fn parse_log_level(value: &str) -> std::result::Result<simplelog::LevelFilter, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Ok(simplelog::LevelFilter::Off),
+        "error" => Ok(simplelog::LevelFilter::Error),
+        "warn" => Ok(simplelog::LevelFilter::Warn),
+        "info" => Ok(simplelog::LevelFilter::Info),
+        "debug" => Ok(simplelog::LevelFilter::Debug),
+        "trace" => Ok(simplelog::LevelFilter::Trace),
+        other => Err(format!(
+            "invalid log level {other:?}; expected off, error, warn, info, debug, or trace"
+        )),
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "scx_fcp",
@@ -64,6 +78,15 @@ struct Opts {
     /// Stats logging interval in seconds (0 = quiet).
     #[clap(short = 's', long, default_value = "2")]
     stats_interval_s: u64,
+
+    /// Set logging verbosity (off, error, warn, info, debug, trace).
+    #[clap(
+        long,
+        env = "SCX_FCP_LOG_LEVEL",
+        default_value = "info",
+        value_parser = parse_log_level
+    )]
+    log_level: simplelog::LevelFilter,
 
     #[clap(flatten, next_help_heading = "Libbpf Options")]
     pub libbpf: LibbpfOpts,
@@ -315,7 +338,7 @@ fn main() -> Result<()> {
     }
 
     simplelog::TermLogger::init(
-        simplelog::LevelFilter::Info,
+        opts.log_level,
         simplelog::Config::default(),
         simplelog::TerminalMode::Stderr,
         simplelog::ColorChoice::Auto,
@@ -515,4 +538,21 @@ fn main() -> Result<()> {
     let ei = uei_report!(&mut skel, uei)?;
     info!("scx_fcp exited: {:?}", ei);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_log_level_accepts_case_and_whitespace() {
+        assert_eq!(parse_log_level("INFO"), Ok(simplelog::LevelFilter::Info));
+        assert_eq!(parse_log_level(" debug "), Ok(simplelog::LevelFilter::Debug));
+    }
+
+    #[test]
+    fn parse_log_level_rejects_unknown_and_empty_values() {
+        assert!(parse_log_level("verbose").is_err());
+        assert!(parse_log_level("").is_err());
+    }
 }
