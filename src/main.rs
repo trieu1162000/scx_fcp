@@ -135,6 +135,54 @@ fn parse_frame_pids(arg: &str) -> Result<Vec<u32>> {
     Ok(pids)
 }
 
+fn parse_cpu_mask_max_id(text: &str) -> Option<usize> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut max_id: Option<usize> = None;
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let (start_text, end_text) = match part.split_once('-') {
+            Some((start, end)) => (start, end),
+            None => (part, part),
+        };
+        let start: usize = start_text.trim().parse().ok()?;
+        let end: usize = end_text.trim().parse().ok()?;
+        if start > end {
+            return None;
+        }
+        max_id = Some(max_id.map_or(end, |current| current.max(end)));
+    }
+    max_id.and_then(|id| id.checked_add(1))
+}
+
+fn detect_cpu_bound_from(root: &std::path::Path) -> Result<usize> {
+    let max_cpus = fcp_consts_MAX_CPUS as usize;
+    let bound = ["present", "possible"]
+        .iter()
+        .find_map(|name| {
+            fs::read_to_string(root.join(name))
+                .ok()
+                .and_then(|text| parse_cpu_mask_max_id(&text))
+        })
+        .unwrap_or_else(|| libbpf_rs::num_possible_cpus().unwrap_or(8));
+
+    if bound == 0 {
+        bail!("no possible CPUs found in sysfs or libbpf");
+    }
+    if bound > max_cpus {
+        bail!(
+            "CPU ID bound {bound} exceeds MAX_CPUS ({max_cpus}); \
+             cannot populate BPF topology arrays"
+        );
+    }
+    Ok(bound)
+}
+
 fn parse_cpu_list(text: &str, nr_cpus: usize) -> Option<Vec<bool>> {
     let text = text.trim();
     if text.is_empty() {
@@ -352,9 +400,8 @@ fn main() -> Result<()> {
 
     try_set_rlimit_infinity();
 
-    let nr_cpus = libbpf_rs::num_possible_cpus()
-        .unwrap_or(8)
-        .min(fcp_consts_MAX_CPUS as usize);
+    let sysfs_cpu_root = std::path::Path::new("/sys/devices/system/cpu");
+    let nr_cpus = detect_cpu_bound_from(sysfs_cpu_root)?;
 
     let (caps, is_big, online, max_cap) =
         detect_cpu_capacities(nr_cpus, &opts.big_cpus, opts.force_split)?;
@@ -394,9 +441,12 @@ fn main() -> Result<()> {
         big_list.sort_by(|&a, &b| caps[b as usize].cmp(&caps[a as usize]).then(a.cmp(&b)));
 
         let max_cpus = fcp_consts_MAX_CPUS as usize;
+        if big_list.len() > max_cpus {
+            bail!("big-CPU count exceeds MAX_CPUS ({max_cpus})");
+        }
         rodata.max_cpu_cap = max_cap;
         rodata.nr_big_cpus = big_list.len() as u32;
-        for (i, &cpu) in big_list.iter().enumerate().take(max_cpus) {
+        for (i, &cpu) in big_list.iter().enumerate() {
             rodata.big_cpu_ids[i] = cpu;
         }
 
@@ -569,5 +619,62 @@ mod tests {
     fn parse_log_level_rejects_unknown_and_empty_values() {
         assert!(parse_log_level("verbose").is_err());
         assert!(parse_log_level("").is_err());
+    }
+
+    fn mock_cpu_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scx_fcp_cpu_bound_{}_{}",
+            std::process::id(),
+            label
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create mock sysfs directory");
+        dir
+    }
+
+    #[test]
+    fn parses_sparse_cpu_mask_bound() {
+        assert_eq!(parse_cpu_mask_max_id("0-3,8-11\n"), Some(12));
+        assert_eq!(parse_cpu_mask_max_id("0"), Some(1));
+        assert_eq!(parse_cpu_mask_max_id("0-3,,8"), None);
+        assert_eq!(parse_cpu_mask_max_id(""), None);
+    }
+
+    #[test]
+    fn sparse_online_mask_keeps_high_cpu_ids() {
+        let online = parse_cpu_list("0-3,8-11", 12).expect("parse sparse online mask");
+        assert!(online[0]);
+        assert!(online[3]);
+        assert!(!online[4]);
+        assert!(online[8]);
+        assert!(online[11]);
+    }
+
+    #[test]
+    fn sysfs_bound_uses_highest_cpu_id() {
+        let dir = mock_cpu_dir("present");
+        fs::write(dir.join("present"), "0-3,8-11\n").expect("write present mask");
+        assert_eq!(
+            detect_cpu_bound_from(&dir).expect("detect sparse bound"),
+            12
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = mock_cpu_dir("possible");
+        fs::write(dir.join("possible"), "0-3,64-69\n").expect("write possible mask");
+        assert_eq!(
+            detect_cpu_bound_from(&dir).expect("detect fallback bound"),
+            70
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sysfs_bound_over_max_cpus_names_limit() {
+        let dir = mock_cpu_dir("too_many");
+        fs::write(dir.join("present"), "0-128\n").expect("write oversized mask");
+        let err = detect_cpu_bound_from(&dir).expect_err("oversized bound must fail");
+        assert!(err.to_string().contains("MAX_CPUS"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

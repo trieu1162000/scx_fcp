@@ -119,10 +119,13 @@ enforcement via `cpu.max`.
 
 ## Topology discovery
 
-The loader sizes its CPU arrays with `libbpf_rs::num_possible_cpus()` (capped at
-`MAX_CPUS`), filters to online CPUs (`/sys/devices/system/cpu/cpuN` exists and
-`online` is not `"0"`), reads per-CPU raw capacity from `cpu_capacity` (ARM64 /
-RISC-V DT), `acpi_cppc/highest_perf` (x86_64 hybrid CPPC), or
+The loader sizes its CPU arrays from the highest CPU ID in
+`/sys/devices/system/cpu/present` (falling back to `possible`, then
+`libbpf_rs::num_possible_cpus()`), and exits with an explicit `MAX_CPUS` error
+when that bound exceeds `MAX_CPUS` (128) instead of truncating the array. It
+filters to online CPUs (`/sys/devices/system/cpu/cpuN` exists and `online` is
+not `"0"`), reads per-CPU raw capacity from `cpu_capacity` (ARM64 / RISC-V DT),
+`acpi_cppc/highest_perf` (x86_64 hybrid CPPC), or
 `cpufreq/cpuinfo_max_freq` (DVFS max kHz, falling back to `1024`), normalizes
 the maximum online capacity to `1024`, and selects big/Prime CPUs in order:
 
