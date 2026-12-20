@@ -197,8 +197,7 @@ static __attribute__((noinline)) bool task_allows_any_big_cpu(const struct task_
 	if (tcpu >= 0 && tcpu < MAX_CPUS && cpu_is_big(tcpu) &&
 	    bpf_cpumask_test_cpu(tcpu, p->cpus_ptr))
 		return true;
-	#pragma unroll
-	for (u32 i = 0; i < 16; i++) {
+	for (u32 i = 0; i < MAX_CPUS; i++) {
 		if (i >= nr_big_cpus)
 			break;
 		s32 bcpu = (s32)big_cpu_ids[i];
