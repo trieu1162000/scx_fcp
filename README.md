@@ -115,6 +115,7 @@ enforcement via `cpu.max`.
   `0` disables periodic printing).
 - `--log-level`: logging verbosity (`off`, `error`, `warn`, `info`, `debug`,
   `trace`; default `info`, also read from `SCX_FCP_LOG_LEVEL`).
+- `-V`, `--version`: print the scheduler build version and exit.
 
 ## Topology discovery
 

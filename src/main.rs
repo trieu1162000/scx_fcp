@@ -88,6 +88,10 @@ struct Opts {
     )]
     log_level: simplelog::LevelFilter,
 
+    /// Print scheduler version and exit.
+    #[clap(short = 'V', long, action = clap::ArgAction::SetTrue)]
+    version: bool,
+
     #[clap(flatten, next_help_heading = "Libbpf Options")]
     pub libbpf: LibbpfOpts,
 }
@@ -326,6 +330,11 @@ fn detect_cpu_capacities(
 
 fn main() -> Result<()> {
     let opts = Opts::parse();
+
+    if opts.version {
+        println!("scx_fcp {}", build_id::full_version(env!("CARGO_PKG_VERSION")));
+        return Ok(());
+    }
 
     let build_profile = option_env!("SCX_FCP_BUILD_PROFILE");
     if !matches!(build_profile, Some("named") | Some("oracle"))
