@@ -1549,7 +1549,22 @@ void BPF_STRUCT_OPS(fcp_exit, struct scx_exit_info *ei)
 #define FCP_OPS_NAME "fcp"
 #endif
 
+/*
+ * The placement paths in fcp_select_cpu(), fcp_enqueue(), and
+ * pick_target_cpu() rely on the built-in idle cpumask through
+ * scx_bpf_get_idle_cpumask() and scx_bpf_test_and_clear_cpu_idle().
+ * Request SCX_OPS_KEEP_BUILTIN_IDLE when the build headers expose it so
+ * the kernel keeps maintaining that mask. Header trees without it omit
+ * the flag and still build and load on kernels that dropped it.
+ */
+#ifdef HAVE_SCX_OPS_KEEP_BUILTIN_IDLE
+#define FCP_OPS_FLAGS		.flags = SCX_OPS_KEEP_BUILTIN_IDLE,
+#else
+#define FCP_OPS_FLAGS
+#endif
+
 SCX_OPS_DEFINE(fcp_ops,
+	       FCP_OPS_FLAGS
 	       .select_cpu		= (void *)fcp_select_cpu,
 	       .enqueue			= (void *)fcp_enqueue,
 	       .dispatch		= (void *)fcp_dispatch,
