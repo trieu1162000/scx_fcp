@@ -423,6 +423,22 @@ fn main() -> Result<()> {
         rodata.has_little_cores = if !little_list.is_empty() { 1 } else { 0 };
     }
 
+    /*
+     * fcp_ops currently sets only SCX_OPS_KEEP_BUILTIN_IDLE. Apply the value
+     * advertised by the running kernel BTF so header/kernel mismatches neither
+     * pass an unsupported flag nor drop a supported one.
+     */
+    {
+        let ops = open_skel.struct_ops.fcp_ops_mut();
+        let keep_builtin_idle = *scx_utils::compat::SCX_OPS_KEEP_BUILTIN_IDLE;
+
+        if keep_builtin_idle != 0 {
+            ops.flags |= keep_builtin_idle;
+        } else {
+            ops.flags = 0;
+        }
+    }
+
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
 
     for pid in frame_pids {
