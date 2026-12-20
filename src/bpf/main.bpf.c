@@ -595,12 +595,15 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	 * (excluding continuous CPU-bound spinners).
 	 */
 	/*
-	 * Same-TGID fan-out is bounded per burst for every same-TGID edge,
-	 * including a burst that follows a long sleep. The peer-wake signal is
-	 * gated by how long the waker has been running since its last wake, not
-	 * by when it started sleeping: a root that slept 60 ms and wakes a
-	 * stage immediately is still causal, while a task that has been running
-	 * for more than 50 ms is treated as a spinner.
+	 * Non-sync same-TGID fan-out is bounded per burst, including a burst
+	 * that follows a long sleep. Sync same-TGID handoffs do not consume
+	 * the non-sync fan-out budget.
+	 *
+	 * The peer-wake signal is gated by how long the waker has been running
+	 * since its last wake, not by when it started sleeping: a root that
+	 * slept 60 ms and wakes a stage immediately is still causal, while a
+	 * task that has been running for more than 50 ms is treated as a
+	 * spinner.
 	 */
 	if (wctx->last_sleep_at_ns > 0 &&
 	    wctx->last_woke_at_ns > 0 &&
@@ -609,7 +612,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 		if (wctx->woke_peer < 255)
 			wctx->woke_peer++;
 	}
-	if (same_tgid && wctx->woke_same_tgid < 255)
+	if (!sync_wake && same_tgid && wctx->woke_same_tgid < 255)
 		wctx->woke_same_tgid++;
 
 	if (!sync_wake &&
@@ -629,7 +632,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 		return;
 
 #ifndef SCX_FCP_NO_FANOUT_CAP
-	/* Cap same-TGID fan-out per burst to 1 sequential stage handoff. */
+	/* Cap non-sync same-TGID fan-out per burst to 1 sequential handoff. */
 	if (!sync_wake && wctx->woke_same_tgid > 1) {
 		STAT_INC(stat_edges_budget_rejected);
 		return;
