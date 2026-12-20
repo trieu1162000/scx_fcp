@@ -32,6 +32,10 @@ RUN_COUNT=${RUN_COUNT:-10}
 NO_SQLITE_WAIT=${NO_SQLITE_WAIT:-120}
 APK=${JANKBENCH_APK:-}
 
+usage() {
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
 POLICY=""
 RUN=""
 while [ $# -gt 0 ]; do
@@ -40,7 +44,7 @@ while [ $# -gt 0 ]; do
         -n|--run) RUN=${2:?missing run number}; shift 2 ;;
         -s|--serial) SERIAL=${2:?missing serial}; shift 2 ;;
         --reboot) REBOOT=1; shift ;;
-        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
 done

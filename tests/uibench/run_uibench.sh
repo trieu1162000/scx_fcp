@@ -40,6 +40,10 @@ SHUFFLE=${SHUFFLE:-0}
 INSTALL=${INSTALL:-0}
 SCHED_BIN=${SCHED_BIN:-}
 SCHED_ARGS=${SCHED_ARGS:-}
+usage() {
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
 WANTED=""
 
 while [ $# -gt 0 ]; do
@@ -54,7 +58,7 @@ while [ $# -gt 0 ]; do
         --shuffle) SHUFFLE=1; shift ;;
         --install) INSTALL=1; shift ;;
         --sched-bin) SCHED_BIN=${2:?missing binary}; shift 2 ;;
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
 done
