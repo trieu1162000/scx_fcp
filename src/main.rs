@@ -214,17 +214,11 @@ fn detect_cpu_capacities(
         .unwrap_or_else(|| vec![true; nr_cpus]);
 
     let raw_caps = read_capacity_source(nr_cpus, &online, |cpu| {
-        format!(
-            "/sys/devices/system/cpu/cpu{}/cpu_capacity",
-            cpu
-        )
+        format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", cpu)
     })
     .or_else(|| {
         read_capacity_source(nr_cpus, &online, |cpu| {
-            format!(
-                "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
-                cpu
-            )
+            format!("/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf", cpu)
         })
     })
     .or_else(|| {
@@ -332,7 +326,10 @@ fn main() -> Result<()> {
     let opts = Opts::parse();
 
     if opts.version {
-        println!("scx_fcp {}", build_id::full_version(env!("CARGO_PKG_VERSION")));
+        println!(
+            "scx_fcp {}",
+            build_id::full_version(env!("CARGO_PKG_VERSION"))
+        );
         return Ok(());
     }
 
@@ -394,11 +391,7 @@ fn main() -> Result<()> {
                 little_list.push(cpu as u8);
             }
         }
-        big_list.sort_by(|&a, &b| {
-            caps[b as usize]
-                .cmp(&caps[a as usize])
-                .then(a.cmp(&b))
-        });
+        big_list.sort_by(|&a, &b| caps[b as usize].cmp(&caps[a as usize]).then(a.cmp(&b)));
 
         let max_cpus = fcp_consts_MAX_CPUS as usize;
         rodata.max_cpu_cap = max_cap;
@@ -434,12 +427,10 @@ fn main() -> Result<()> {
 
     for pid in frame_pids {
         let val: u8 = bpf_intf::fcp_root_key_FCP_ROOT_KEY_PID as u8;
-        skel.maps.frame_root_pids.update(
-            &pid.to_ne_bytes(),
-            &val.to_ne_bytes(),
-            MapFlags::ANY,
-        )
-        .with_context(|| format!("failed to register frame PID {pid}"))?;
+        skel.maps
+            .frame_root_pids
+            .update(&pid.to_ne_bytes(), &val.to_ne_bytes(), MapFlags::ANY)
+            .with_context(|| format!("failed to register frame PID {pid}"))?;
     }
 
     let struct_ops = scx_ops_attach!(skel, fcp_ops)?;
@@ -471,9 +462,7 @@ fn main() -> Result<()> {
                 /* Cumulative since attach; see README "Telemetry" for field semantics. */
                 info!(
                     "[scx_fcp] tiers: critical={} interactive={} background={}",
-                    bss.stat_crit_enqueues,
-                    bss.stat_intr_enqueues,
-                    bss.stat_bg_enqueues,
+                    bss.stat_crit_enqueues, bss.stat_intr_enqueues, bss.stat_bg_enqueues,
                 );
                 info!(
                     "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} kicks_capped={} starvation_rescues={}",
@@ -529,15 +518,13 @@ fn main() -> Result<()> {
                     bss.stat_enq_no_target,
                 );
                 let avg_budget_ms = if bss.stat_fcp_tokens_issued > 0 {
-                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64
-                        / 1_000_000.0
+                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64 / 1_000_000.0
                 } else {
                     0.0
                 };
                 info!(
                     "[scx_fcp] ltpo: root_budget_uses={} avg_budget_ms={:.3}",
-                    bss.stat_fcp_tokens_issued,
-                    avg_budget_ms,
+                    bss.stat_fcp_tokens_issued, avg_budget_ms,
                 );
             }
         }
@@ -556,7 +543,10 @@ mod tests {
     #[test]
     fn parse_log_level_accepts_case_and_whitespace() {
         assert_eq!(parse_log_level("INFO"), Ok(simplelog::LevelFilter::Info));
-        assert_eq!(parse_log_level(" debug "), Ok(simplelog::LevelFilter::Debug));
+        assert_eq!(
+            parse_log_level(" debug "),
+            Ok(simplelog::LevelFilter::Debug)
+        );
     }
 
     #[test]
