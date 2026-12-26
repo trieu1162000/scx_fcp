@@ -3,109 +3,128 @@
 ## Overview
 
 `scx_fcp` is a frame critical-path `sched_ext` scheduler for heterogeneous
-Android SoCs (`big.LITTLE` and tri-cluster topologies). Display frames traverse
-a synchronous pipeline
-(`Input -> UIThread -> RenderThread -> surfaceflinger -> hwcomposer`). In
-isolation, each stage can look short and light. When a general-purpose
-scheduler delays one dependency or places it on an energy-efficient LITTLE
-core, the stall propagates to the end of the chain and misses the VSYNC budget.
+Android SoCs (`big.LITTLE` and tri-cluster topologies). Rendering a display
+frame traverses a cross-process producer-consumer chain
+(`UIThread -> RenderThread -> Binder -> surfaceflinger -> hwcomposer`). Because
+each stage synchronizes across ownerless user-space futexes and Binder
+waitqueues while sleeping between VSYNC intervals, general-purpose OS
+schedulers evaluate each wakeup in isolation. Per-task duty-cycle tracking
+(PELT) misclassifies short stages onto `LITTLE` cores, uncapped wakeup
+boosting lets parallel worker pools flood high-capacity queues ahead of
+`surfaceflinger`, and inserting lower-tier tasks into `SCX_DSQ_LOCAL` induces
+priority inversion relative to global policy queues.
 
 <p align="center">
   <img src="assets/scx_fcp_frame_chain.svg"
-       alt="Delaying or placing one frame stage on a LITTLE core misses the VSYNC budget"
+       alt="Frame pipeline visibility gaps and heterogeneous cluster timeline"
        width="100%">
 </p>
 
-_One frame through `UIThread -> RenderThread -> SF -> HWC`. Keeping every
-dependent stage on big/Prime cores finishes inside the VSYNC budget, whereas
-stalling a single stage on a LITTLE core pushes scanout past the deadline._
+_Kernel visibility gaps on split display pipelines and the resulting cluster
+timeline under background contention. Without token propagation, `LITTLE`
+placement and runqueue stalls push `surfaceflinger` past the 16.67 ms VSYNC
+deadline. With bounded token inheritance, critical stages execute consecutively
+on big/Prime cores while background spinners remain isolated on `LITTLE`._
 
-The design follows one idea and three consequences without modifying Android
-userspace or framework code:
+`scx_fcp` recovers end-to-end frame criticality inside the kernel without
+modifying Android userspace, patching the in-tree scheduler, or relying on
+thread-name allowlists. It combines three coupled mechanisms: DAG-source
+behavioral frame-root admission, bounded causal token inheritance, and
+inversion-free slack-ordered cluster dispatch.
 
-- **Which thread starts a frame?** Behavioral admission identifies frame-entry
-  threads solely from VSYNC-like wakeup periodicity and causal fan-out
-  structure.
-- **Who depends on it?** A bounded critical-path token hops forward across
-  synchronous IPC (`SCX_WAKE_SYNC`) and at most one sequential same-TGID
-  handoff per burst.
-- **When and where does it run?** Active tokens map to proportional-slack
-  deadlines inside a dedicated critical dispatch queue drained first by
-  big/Prime cores, while LITTLE cores isolate background execution.
+## Architecture
 
-## Design
+### 1. DAG-source behavioral frame-root admission
 
-### 1. Frame-root admission and bounded token inheritance
+At task wakeup after a voluntary block of at least `1.2 ms`, `scx_fcp` tests a
+DAG-source invariant using kernel PID/TGID relationships: if a non-leader
+thread wakes a non-leader peer in the same thread group, the wakee has positive
+intra-process in-degree and is excluded from becoming a frame root (`d=0`).
+This structurally filters parallel worker pools while keeping main UI threads
+and cross-process display servers eligible.
 
-In its default build, `scx_fcp` requires no application annotations, framework
-hooks, or thread-name allowlists. A thread is promoted to a frame root (`d=0`)
-when its wakeups exhibit VSYNC-like periodicity and it behaves as a DAG source
-(threads woken by a non-leader peer inside the same process are suppressed from
-becoming roots).
+For candidates passing the filter without an active inherited token, the
+scheduler scores inter-wakeup intervals across three regimes: a sub-frame
+synchronization filter below `3.5 ms` preserves VSYNC phase lock across
+intra-frame fence waits, an inter-gesture pause window above `85 ms` retains
+established UI roots across idle reading pauses, and intervals in
+`[3.5, 85] ms` increment a bounded periodicity score when the task's EWMA
+burst runtime falls within `[80 us, 0.75 * period]` and it woke a downstream
+peer. Active behavioral roots demote only after more than `100 ms` of
+uninterrupted execution without blocking, entering a `50 ms` cooldown.
 
-Once admitted, the root mints a bounded frame-context token whose lifetime
-tracks the active display refresh period (`5.56–16.67 ms` across `60–180 Hz`,
-adapted online from the root's wakeup-period EWMA). The token propagates
-forward along `SCX_WAKE_SYNC` IPC edges and at most one sequential same-TGID
-handoff per burst. Propagation stops at depth `5`, an inherited token is
-revoked after `4.0 ms` of cumulative service, and any active token is revoked
-on a runnable stop shorter than `50 us`. Parallel pool workers and uncorrelated
-asynchronous wakeups stay outside the critical tier.
+### 2. Bounded causal token inheritance
+
+When an admitted root wakes from an inter-frame block, it advances its epoch
+and mints an ephemeral token `(epoch, budget, depth=0)` in
+`BPF_MAP_TYPE_TASK_STORAGE`. The token lifetime adapts online to the root's
+wakeup-period EWMA, clamped to `5.56–16.67 ms` (`60–180 Hz`).
+
+On subsequent wakeups, the token propagates forward along two edge classes:
+synchronous cross-process IPC (`SCX_WAKE_SYNC`, covering Binder handoffs into
+`surfaceflinger` and `hwcomposer`) and at most one sequential same-TGID handoff
+per wakeup burst (covering `UIThread -> RenderThread` while excluding parallel
+worker pools). Inheritance stops at depth `5`, requires strictly increasing
+depth within the same epoch to avoid loops, revokes inherited tokens after
+`4.0 ms` of cumulative service, and revokes any active token on a runnable stop
+shorter than `50 us`.
 
 <p align="center">
   <img src="assets/scx_fcp_dataflow.svg"
-       alt="Behavioral root admission and bounded causal token propagation"
+       alt="System architecture of scx_fcp across user and kernel space"
        width="100%">
 </p>
 
-_Token propagation across one frame. Each stage flashes as the token arrives
-within depth 5 and the adaptive VSYNC budget. Fan-out beyond one same-TGID
-handoff or service beyond 4.0 ms drops the worker to the interactive tier._
+_System architecture of `scx_fcp`. On the synchronized 6.0 s cycle, the
+critical-path token flows through root admission, per-task BPF storage, and
+causal propagation to reach Prime/Big cores ahead of capped parallel workers
+routed to the interactive queue, while background work stays on `LITTLE`._
 
-### 2. Slack-ordered dispatch and cluster steering
+### 3. Inversion-free slack-ordered dispatch and cluster steering
 
-`scx_fcp` separates *when* a task runs from *where* it runs. Every task is
-classified into one of three global dispatch queues (`DSQs`):
+Tasks enter one of three global dispatch queues (`DSQs`):
 
-- **`FCP_DSQ_CRITICAL`**: Active token holders, ordered by remaining
-  proportional-slack deadline (`2.0 ms` default slice).
-- **`FCP_DSQ_INTERACTIVE`**: Short, high-weight tasks and recently woken
-  short-running work, ordered by fair `vtime` (`3.0 ms` default slice).
-- **`FCP_DSQ_BACKGROUND`**: Remaining compute-bound or bulk work, ordered by
-  fair `vtime` (`0.5 ms` default slice).
+- **`FCP_DSQ_CRITICAL`**: Active token holders and short-burst high-priority
+  display workqueue threads, ordered by remaining proportional-slack deadline
+  scaled by `1 / (1 + depth)` with urgency gain (`2.0 ms` slice).
+- **`FCP_DSQ_INTERACTIVE`**: Short, high-weight tasks, recently woken
+  short-running threads, and fan-out-capped worker pools, ordered by fair
+  `vtime` (`3.0 ms` slice).
+- **`FCP_DSQ_BACKGROUND`**: Remaining compute-bound work and sustained
+  sub-`50 us` spin-yield loops, ordered by fair `vtime` (`0.5 ms` slice).
 
-When selecting a CPU, critical tasks prefer an idle big/Prime core and bypass
-global DSQs directly into that core's local DSQ, or request a preempt kick
-(rate-limited by a `250 us` cooldown) against lower-tier work. During
-`fcp_dispatch()`, big/Prime cores drain `Critical`, then `Interactive`, then
-`Background` (rescuing one background task every `128` dispatches to bound
-starvation), whereas LITTLE cores drain `Background` only.
+Lower-tier tasks are never placed into `SCX_DSQ_LOCAL` on high-capacity cores,
+avoiding FIFO priority inversion against policy DSQs. Critical wakeups prefer
+an idle big/Prime core directly or trigger a preempt kick rate-limited by a
+`250 us` cooldown. During `fcp_dispatch()`, big/Prime cores drain `Critical`,
+then `Interactive`, then `Background` (rescuing one background task every `128`
+dispatches), while `LITTLE` cores drain `Background` only. Tasks restricted
+from big cores route straight to `FCP_DSQ_BACKGROUND`.
 
 At attach time, the loader reads per-CPU capacity from sysfs (`cpu_capacity`,
-CPPC `highest_perf`, or `cpuinfo_max_freq`) to group big/Prime and LITTLE
-clusters without a hardcoded core map. On uniform-capacity hosts it treats all
+CPPC `highest_perf`, or `cpuinfo_max_freq`) to build big/Prime and `LITTLE`
+rings without a hardcoded core map. On uniform-capacity hosts it treats all
 online CPUs as full capacity unless `--big-cpus` or `--force-split` is passed.
 
 <p align="center">
   <img src="assets/scx_fcp_dsq_layout.svg"
-       alt="Three-tier DSQ layout and heterogeneous cluster dispatch"
+       alt="Token lifetime gates and stratified DSQ cluster drain"
        width="100%">
 </p>
 
-_Three global DSQs and cluster drain policy. Big/Prime cores drain Critical,
-Interactive, and Background in strict tier order, while LITTLE cores isolate
-Background execution._
+_Token lifetime gates (left) and stratified DSQ drain order (right). Critical
+tasks drain first to big/Prime cores, interactive tasks drain second, and
+background tasks stay isolated on `LITTLE` cores._
 
-### 3. BPF fast path and userspace loader
+### 4. Kernel and userspace split
 
-All scheduling decisions execute inside the BPF program
-([`src/bpf/main.bpf.c`](src/bpf/main.bpf.c)), without per-task PELT models.
-`fcp_select_cpu()` performs the single per-wakeup token step and cluster target
-selection. `fcp_enqueue()` classifies tasks into the three global DSQs and
-issues wakeup kicks. `fcp_dispatch()` drains DSQs by cluster capacity.
-
-The Rust loader ([`src/main.rs`](src/main.rs)) discovers CPU capacity topology,
-configures and attaches the scheduler, and prints periodic cumulative counters.
+All fast-path decisions execute inside [`src/bpf/main.bpf.c`](src/bpf/main.bpf.c)
+without per-task PELT models: `fcp_select_cpu()` runs the single per-wakeup
+token step and bounded cluster scan, `fcp_enqueue()` assigns DSQ tiers and
+issues wakeup kicks, and `fcp_dispatch()` drains DSQs by cluster capacity. The
+Rust control plane ([`src/main.rs`](src/main.rs)) queries sysfs topology,
+populates read-only `.rodata` arrays, attaches via `bpf_struct_ops`, and emits
+cumulative runtime counters.
 
 ## Requirements and evaluated platforms
 
