@@ -136,10 +136,28 @@ from the big/LITTLE rings. The resulting arrays and `max_cpu_cap` /
 
 ## Telemetry
 
-The default build prints eight cumulative counter lines every stats interval
-(`2 s` by default). Example from one run:
+`scx_fcp` prints a one-time attach summary followed by eight cumulative counter
+lines every stats interval (`2 s` by default). Output goes to `stderr` via
+`simplelog`, prefixed with a timestamp and `[INFO]`.
+
+```bash
+# Default: print counters every 2 s to stderr
+sudo ./scx_fcp -s 2
+
+# Sample every 1 s and save stderr while viewing it
+sudo ./scx_fcp -s 1 --log-level info 2>&1 | tee scx_fcp.log
+
+# Disable periodic counter output
+sudo ./scx_fcp -s 0
+```
+
+Periodic output requires `--log-level info` (default) or higher. Setting
+`warn`, `error`, or `off` suppresses it.
+
+Example output (shown without the `simplelog` prefix):
 
 ```text
+scx_fcp 1.1.4 attached: profile=default nr_cpus=8 frame_budget=16667us big_cores=[0, 0, 0, 0, 1, 1, 1, 1] capacities=[446, 446, 446, 446, 1024, 1024, 1024, 1024]
 [scx_fcp] tiers: critical=4183 interactive=100706 background=1593
 [scx_fcp] placement: select_big=7107 select_little=4967 preempt_kicks=932 kicks_capped=0 starvation_rescues=89
 [scx_fcp] roots: behavior=30 comm=0 pid=0 promotions=30 demotions=0 suppressed=1546 token_steps=12072
@@ -150,36 +168,32 @@ The default build prints eight cumulative counter lines every stats interval
 [scx_fcp] ltpo: root_budget_uses=1765 avg_budget_ms=15.247
 ```
 
-Field notes:
+Reading the counters (cumulative since attach across all CPUs, formatted in
+[`src/main.rs`](src/main.rs)):
 
-- `tiers`: queue insertion events by tier. `background` also counts
-  critical/interactive tasks rerouted because no big CPU is allowed.
-- `placement`: `select_big` and `select_little` are `select_cpu` target
-  classes, not final placement. `preempt_kicks` counts `SCX_KICK_PREEMPT`
-  requests. `kicks_capped` counts home-path preempt kicks suppressed by the
-  250 us cooldown. `starvation_rescues` counts background rescues.
-- `roots`: root promotions by source (`behavior`, `comm`, `pid`), total
-  promotions and demotions, root admission suppressed by an active inherited
-  token, and `token_steps` calls in `select_cpu`.
-- `tokens`: `issued` counts root epochs, `inherited` counts successful
-  inheritances, and `eligible` counts edges that passed the wakeup gates.
-  `sync` and `same_tgid` classify edges, `async_rejected` counts cross-process
-  non-sync wakes, `depth_blocked` counts depth regressions, and `revoked` and
-  `expired` count token lifetime ends.
-- `first_big`: first critical `select_cpu` target class after promotion,
-  inheritance, or root-token issue. `depth_counts` counts successful
-  inheritances by depth 1 to 5.
-- `tuning`: behavioral promotions blocked by cooldown, fan-out cap rejections,
-  and same-TGID window rejections.
-- `enqueue`: critical-wakeup fallback target picks, idle kicks, preempt kicks,
-  and calls with no target. Its `preempt_kicks` is a subset of the `placement`
-  preempt count.
-- `ltpo`: root budget samples and their mean effective budget in milliseconds.
-  The mean is zero when no root budget has been recorded.
+- **`tiers`**: Queue insertions across the critical, interactive, and
+  background tiers.
+- **`placement` and `enqueue`**: Target cluster selections (`select_big` vs.
+  `select_little`), critical-wakeup preemption kicks, fallback target picks,
+  and background starvation rescues.
+- **`roots`**: Behavioral root promotions, demotions, and downstream
+  admissions suppressed while holding an inherited token (`comm=0 pid=0` in the
+  default build).
+- **`tokens`, `first_big`, and `tuning`**: Root token epochs issued, causal
+  inheritances across hops 1 to 5, first-placement big-core hits versus misses,
+  and wakeups filtered by async, fan-out, or window gates.
+- **`ltpo`**: Mean adaptive frame budget in milliseconds (`0.000` before any
+  root token is issued).
 
-All counters are cumulative since attach and global across CPUs. They count
-scheduler events, not application frames. The sources are in
-[`src/main.rs`](src/main.rs); `-s 0` disables periodic printing.
+What to expect:
+
+- **Idle system**: `roots: behavior=0`, `tokens: issued=0`, and
+  `ltpo: avg_budget_ms=0.000`, while `interactive` and `background` increment
+  slowly.
+- **Active VSYNC workload**: `roots: behavior`, `tokens: issued`, and
+  `tokens: inherited` climb steadily, `first_big: hits` dominates `misses`
+  (ideally `misses=0`), and `ltpo: avg_budget_ms` converges toward the active
+  refresh period (~16.67 ms at 60 Hz, ~11.11 ms at 90 Hz, ~8.33 ms at 120 Hz).
 
 ## Kernel requirements
 
