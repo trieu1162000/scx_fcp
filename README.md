@@ -75,10 +75,9 @@ shorter than `50 us`.
        width="100%">
 </p>
 
-_System architecture of `scx_fcp`. On the synchronized 6.0 s cycle, the
-critical-path token flows through root admission, per-task BPF storage, and
-causal propagation to reach Prime/Big cores ahead of capped parallel workers
-routed to the interactive queue, while background work stays on `LITTLE`._
+_System architecture of `scx_fcp`: (1) behavioral DAG-source root admission,
+(2) bounded causal token inheritance with fan-out and service caps, and
+(3) slack-ordered cluster dispatch._
 
 ### 3. Inversion-free slack-ordered dispatch and cluster steering
 

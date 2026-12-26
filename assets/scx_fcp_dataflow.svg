@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" width="920" height="380" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 362" width="920" height="362" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
 <style>
   text { fill: #1c1917; font-size: 11px; }
   .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
@@ -17,7 +17,7 @@
   <marker id="ahd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#4b5563"/></marker>
 </defs>
 
-<rect width="920" height="380" fill="#ffffff"/>
+<rect width="920" height="362" fill="#ffffff"/>
 <text class="title" x="28" y="24">System Architecture of scx_fcp: Admission, Token Inheritance, and Cluster Steering</text>
 
 <!-- User / Kernel divider -->
@@ -186,6 +186,4 @@
   <rect class="box" x="853" y="276" width="29" height="58" rx="3" fill="#eaecef"/>
   <text class="sm" x="867" y="305" text-anchor="middle" transform="rotate(-90 867 305)">Little</text>
 </g>
-
-<text class="sm mu" x="460" y="366" text-anchor="middle">Synchronized 6.0 s cycle: critical token (teal) reaches Prime/Big ahead of capped worker pool (blue) while background (gray) stays on Little cores.</text>
 </svg>
