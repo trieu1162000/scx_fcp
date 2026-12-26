@@ -16,15 +16,15 @@ priority inversion relative to global policy queues.
 
 <p align="center">
   <img src="assets/scx_fcp_frame_chain.svg"
-       alt="Frame pipeline visibility gaps and heterogeneous cluster timeline"
+       alt="Frame pipeline and heterogeneous cluster timeline"
        width="100%">
 </p>
 
-_Kernel visibility gaps on split display pipelines and the resulting cluster
-timeline under background contention. Without token propagation, `LITTLE`
-placement and runqueue stalls push `surfaceflinger` past the 16.67 ms VSYNC
-deadline. With bounded token inheritance, critical stages execute consecutively
-on big/Prime cores while background spinners remain isolated on `LITTLE`._
+_Android display pipeline and cluster timeline under background contention.
+Without token propagation, low duty-cycle placement on `LITTLE` and runqueue
+stalls push `surfaceflinger` and `hwcomposer` past the 16.67 ms VSYNC deadline.
+With bounded token inheritance, critical stages run consecutively on big/Prime
+cores while background spinners remain isolated on `LITTLE`._
 
 `scx_fcp` recovers end-to-end frame criticality inside the kernel without
 modifying Android userspace, patching the in-tree scheduler, or relying on
@@ -33,6 +33,17 @@ behavioral frame-root admission, bounded causal token inheritance, and
 inversion-free slack-ordered cluster dispatch.
 
 ## Architecture
+
+<p align="center">
+  <img src="assets/scx_fcp_dataflow.svg"
+       alt="System architecture of scx_fcp across user and kernel space"
+       width="100%">
+</p>
+
+_System architecture of `scx_fcp`: (1) behavioral DAG-source root admission,
+(2) bounded causal token inheritance with fan-out and service revocation, and
+(3) stratified global dispatch onto asymmetric cores. Non-token tasks enter
+`FCP_DSQ_BACKGROUND` directly through `classify_task_tier()`._
 
 ### 1. DAG-source behavioral frame-root admission
 
@@ -70,27 +81,25 @@ depth within the same epoch to avoid loops, revokes inherited tokens after
 shorter than `50 us`.
 
 <p align="center">
-  <img src="assets/scx_fcp_dataflow.svg"
-       alt="System architecture of scx_fcp across user and kernel space"
+  <img src="assets/scx_fcp_token_lifecycle.svg"
+       alt="Bounded causal token lifecycle and fan-out containment"
        width="100%">
 </p>
 
-_System architecture of `scx_fcp`: (1) behavioral DAG-source root admission,
-(2) bounded causal token inheritance with fan-out and service caps, and
-(3) slack-ordered cluster dispatch._
+_Token lifecycle and fan-out containment. An admitted root (`UI`, `d=0`) mints
+an adaptive-budget token (`5.56–16.67 ms`). Only its first same-TGID peer
+(`Render`, `d=1`) and synchronous IPC targets (`surfaceflinger`/`hwcomposer`,
+`d≤5`) inherit, while extra parallel workers route to `FCP_DSQ_INTERACTIVE`._
 
 ### 3. Inversion-free slack-ordered dispatch and cluster steering
 
 Tasks enter one of three global dispatch queues (`DSQs`):
 
-- **`FCP_DSQ_CRITICAL`**: Active token holders and short-burst high-priority
-  display workqueue threads, ordered by remaining proportional-slack deadline
-  scaled by `1 / (1 + depth)` with urgency gain (`2.0 ms` slice).
-- **`FCP_DSQ_INTERACTIVE`**: Short, high-weight tasks, recently woken
-  short-running threads, and fan-out-capped worker pools, ordered by fair
-  `vtime` (`3.0 ms` slice).
-- **`FCP_DSQ_BACKGROUND`**: Remaining compute-bound work and sustained
-  sub-`50 us` spin-yield loops, ordered by fair `vtime` (`0.5 ms` slice).
+| DSQ | Membership | Ordering | Slice | Eligible clusters |
+| --- | --- | --- | --- | --- |
+| `FCP_DSQ_CRITICAL` | Active token holders and short-burst high-priority display workqueue threads | Depth-scaled slack deadline (`1 / (1 + depth)` with urgency gain) | `2.0 ms` | big/Prime |
+| `FCP_DSQ_INTERACTIVE` | Short, high-weight tasks, recently woken short-running threads, and fan-out-capped worker pools | Fair `vtime` | `3.0 ms` | big/Prime |
+| `FCP_DSQ_BACKGROUND` | Remaining compute-bound work and sustained sub-`50 us` spin-yield loops | Fair `vtime` | `0.5 ms` | `LITTLE`, big/Prime (rescue/idle) |
 
 Lower-tier tasks are never placed into `SCX_DSQ_LOCAL` on high-capacity cores,
 avoiding FIFO priority inversion against policy DSQs. Critical wakeups prefer
@@ -107,13 +116,15 @@ online CPUs as full capacity unless `--big-cpus` or `--force-split` is passed.
 
 <p align="center">
   <img src="assets/scx_fcp_dsq_layout.svg"
-       alt="Token lifetime gates and stratified DSQ cluster drain"
+       alt="Depth-scaled slack ordering and stratified cluster dispatch"
        width="100%">
 </p>
 
-_Token lifetime gates (left) and stratified DSQ drain order (right). Critical
-tasks drain first to big/Prime cores, interactive tasks drain second, and
-background tasks stay isolated on `LITTLE` cores._
+_Depth-scaled slack ordering in `FCP_DSQ_CRITICAL` and stratified cluster drain
+in `fcp_dispatch()`. Deeper stages (`SF`, `d=2`) carry smaller remaining slack
+and dispatch onto big/Prime ahead of earlier stages (`Render`, `d=1` and `UI`,
+`d=0`), followed by `FCP_DSQ_INTERACTIVE`, while `LITTLE` drains
+`FCP_DSQ_BACKGROUND` only._
 
 ### 4. Kernel and userspace split
 
