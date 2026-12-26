@@ -2,7 +2,7 @@
 # Run AOSP JankBench across all 8 benchmarks (BM_ID=0,1,2,3,4,5,6,7) under one scheduling policy.
 #
 # Usage:
-#   tests/jankbench/run_jankbench.sh -p scx_fcp_behavioral -n 1
+#   tests/jankbench/run_jankbench.sh -p scx_fcp -n 1
 #   REBOOT=1 tests/jankbench/run_jankbench.sh -p eevdf -n 1
 #
 # Environment:
@@ -15,7 +15,7 @@
 #   RUN_COUNT    iterations per benchmark    (default: 10)
 #
 # Built-in policies: eevdf, scx_fcp, scx_fcp_named, scx_fcp_behavioral,
-#   scx_fcp_v_a_depth3_tgid1ms, scx_lavd, scx_p2dq, scx_p2dq_pelt_off.
+#   scx_lavd, scx_p2dq, scx_p2dq_pelt_off.
 # Aliases reuse binaries; arbitrary BIN_DIR binaries can set OPS explicitly.
 set -uo pipefail
 
@@ -59,7 +59,7 @@ case "$POLICY" in
     scx_fcp) BIN=scx_fcp; OPS=fcp ;;
     scx_fcp_named) BIN=scx_fcp_named; OPS=fcp_nh ;;
     scx_fcp_behavioral|scx_fcp_zh)
-        BIN=scx_fcp_behavioral; OPS=fcp_zh ;;
+        BIN=scx_fcp_behavioral; OPS=fcp ;;
     scx_fcp_notoken) BIN=scx_fcp_notoken; OPS=fcp_nt ;;
     scx_fcp_nofanout) BIN=scx_fcp_nofanout; OPS=fcp_nf ;;
     scx_lavd) BIN=scx_lavd; OPS=lavd ;;

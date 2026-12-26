@@ -4,7 +4,7 @@
 # Usage:
 #   tests/synthetic/run_fcp_frame_bench.sh
 #   TARGET=device SERIAL=127.0.0.1:6520 tests/synthetic/run_fcp_frame_bench.sh
-#   FRAMES=300 HZ=90 SCHEDULER_LABEL=scx_fcp_behavioral tests/synthetic/run_fcp_frame_bench.sh
+#   FRAMES=300 HZ=90 SCHEDULER_LABEL=scx_fcp tests/synthetic/run_fcp_frame_bench.sh
 #
 # Environment:
 #   ADB             adb binary                  (default: adb)

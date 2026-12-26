@@ -6,7 +6,7 @@ All reproduction commands go through the single entrypoint `./artifact/pipeline.
 
 | Command | Description |
 | :--- | :--- |
-| `./artifact/pipeline.sh build` | Build static `scx_fcp`, `scx_fcp_behavioral`, `scx_fcp_notoken`, `scx_fcp_nofanout`, `scx_lavd`, `scx_p2dq`, `fcp_frame_bench`, and `schbench` |
+| `./artifact/pipeline.sh build` | Build static `scx_fcp`, `scx_fcp_behavioral` (deprecated alias), `scx_fcp_notoken`, `scx_fcp_nofanout`, `scx_lavd`, `scx_p2dq`, `fcp_frame_bench`, and `schbench` |
 | `./artifact/pipeline.sh launch` | Launch Cuttlefish (`PLATFORM=x86_64`, `ANDROID_ADB_SERVER_PORT=5038`) or stage physical device (`PLATFORM=arm64`, `ANDROID_ADB_SERVER_PORT=5037`) |
 | `./artifact/pipeline.sh smoke` | Fast 1-run validation across all policies on `JankBench` ID 0 |
 | `./artifact/pipeline.sh micro` | Multi-core scaling (`4 / 8 / 16 / 32` vCPUs, `sym` + `dl`) on calibrated fixed-work `fcp_frame_bench` + `schbench` |

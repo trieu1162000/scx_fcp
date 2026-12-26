@@ -25,10 +25,10 @@ fn main() {
 
     let profile = env_string("SCX_FCP_BUILD");
     let profile = profile.trim();
-    if !matches!(profile, "" | "default" | "named" | "oracle" | "zero-hint") {
+    if !matches!(profile, "" | "default" | "named" | "zero-hint") {
         panic!(
             "invalid SCX_FCP_BUILD value {profile:?}; expected one of: \
-             default, named, oracle, zero-hint"
+             default, named, zero-hint (deprecated alias of default)"
         );
     }
 
@@ -41,7 +41,7 @@ fn main() {
     let no_token = env_truthy("SCX_FCP_NO_TOKEN");
     let no_fanout = env_truthy("SCX_FCP_NO_FANOUT_CAP");
     let android_61 = env_truthy("SCX_FCP_ANDROID_61");
-    if matches!(profile, "named" | "oracle") && (no_token || no_fanout) {
+    if profile == "named" && (no_token || no_fanout) {
         panic!(
             "SCX_FCP_BUILD={profile} cannot be combined with SCX_FCP_NO_TOKEN \
              or SCX_FCP_NO_FANOUT_CAP"
@@ -57,8 +57,10 @@ fn main() {
 
     match profile {
         "named" => bpf_cflags.push_str(" -DSCX_FCP_NAMED"),
-        "oracle" => bpf_cflags.push_str(" -DSCX_FCP_ORACLE"),
-        "zero-hint" => bpf_cflags.push_str(" -DSCX_FCP_ZERO_HINT -DSCX_FCP_ZH_OPS"),
+        "zero-hint" => {
+            println!("cargo:warning=SCX_FCP_BUILD=zero-hint is deprecated; use default or unset");
+            bpf_cflags.push_str(" -DSCX_FCP_ZERO_HINT");
+        }
         "" | "default" => bpf_cflags.push_str(" -DSCX_FCP_ZERO_HINT"),
         _ => unreachable!(),
     }
@@ -69,7 +71,7 @@ fn main() {
         bpf_cflags.push_str(" -DSCX_FCP_NO_FANOUT_CAP");
     }
 
-    let profile_name = if profile.is_empty() {
+    let profile_name = if matches!(profile, "" | "zero-hint") {
         "default"
     } else {
         profile

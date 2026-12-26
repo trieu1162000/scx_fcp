@@ -9,10 +9,9 @@ VSYNC-driven display pipelines
 misplacing a short-running dependency onto an energy-efficient LITTLE core
 stalls the entire end-to-end frame.
 
-In its default zero-hint configuration, `scx_fcp` admits frame roots purely from
-observed VSYNC-like wakeup periodicity (while optionally supporting explicit
-AOSP display-service and PID hints in the `named` and `oracle` profiles).
-Admitted roots mint a bounded critical-path token that propagates across
+In its default configuration, `scx_fcp` admits frame roots solely from
+observed VSYNC-like wakeup periodicity. Admitted roots mint a bounded
+critical-path token that propagates across
 synchronous IPC (`SCX_WAKE_SYNC`) and tight same-process (`TGID`) handoffs. All
 fast-path scheduling decisions execute in BPF (`src/bpf/main.bpf.c`). The
 userspace loader (`src/main.rs`) discovers online CPU capacity topology,
@@ -60,19 +59,10 @@ or per-task PELT model is required.
 
 ## Build variants
 
-`build.rs` selects a BPF compile-time profile through `SCX_FCP_BUILD`:
-
-- **`default` / unset** → `scx_fcp` (`fcp`): behavioral VSYNC only.
-- **`zero-hint`** → `scx_fcp_behavioral` (`fcp_zh`): behavioral VSYNC only.
-- **`named`** → `scx_fcp_named` (`fcp_nh`): AOSP comm allowlist, `--frame-pids`,
-  and behavioral fallback.
-- **`oracle`** → `scx_fcp_oracle` (`fcp_or`): evaluation oracle.
-
-Additional compile-time ablation flags (both retain `SCX_FCP_ZERO_HINT` so
-ablations are un-confounded by comm/PID hints): `SCX_FCP_NO_TOKEN=1`
-(`scx_fcp_notoken`, ops `fcp_nt`, disables token propagation) and
-`SCX_FCP_NO_FANOUT_CAP=1` (`scx_fcp_nofanout`, ops `fcp_nf`, disables the
-per-burst same-TGID fan-out cap).
+The default build (`scx_fcp`, ops `fcp`) enables behavioral VSYNC admission
+only. `SCX_FCP_BUILD=zero-hint` is retained as a deprecated alias of `default`.
+Experimental and ablation build profiles used in reproduction campaigns are
+documented in [`artifact/BUILD.md`](artifact/BUILD.md).
 
 ## Platform
 
@@ -109,8 +99,8 @@ enforcement via `cpu.max`.
 - `--force-split`: force a 50/50 LITTLE/big split across online CPUs when sysfs
   capacity is uniform (synthetic VM stress mode).
 - `--frame-pids`: comma-separated thread IDs added to `frame_root_pids`
-  (supported only in `named` and `oracle` builds). The `default`, `zero-hint`,
-  `no-token`, and `no-fanout` builds reject it.
+  (supported only in the `named` build documented in
+  [`artifact/BUILD.md`](artifact/BUILD.md)). The default build rejects it.
 - `-s`, `--stats-interval-s`: telemetry print interval in seconds (default `2`,
   `0` disables periodic printing).
 - `--log-level`: logging verbosity (`off`, `error`, `warn`, `info`, `debug`,
@@ -226,15 +216,15 @@ SCX_ROOT=$HOME/workspace/scx scripts/build_static.sh
 
 # 2. Run the synthetic 4-stage VSYNC pipeline benchmark on an Android device
 TARGET=device SERIAL=127.0.0.1:6520 BIN_DIR=$PWD/build/bin \
-  SCHEDULER_LABEL=scx_fcp_behavioral tests/synthetic/run_fcp_frame_bench.sh
+  SCHEDULER_LABEL=scx_fcp tests/synthetic/run_fcp_frame_bench.sh
 
 # 3. Run the 8-benchmark AOSP JankBench suite (10 iterations per benchmark)
 BIN_DIR=$PWD/build/bin SERIAL=127.0.0.1:6520 \
-  tests/jankbench/run_jankbench.sh -p scx_fcp_behavioral -n 1
+  tests/jankbench/run_jankbench.sh -p scx_fcp -n 1
 
 # 4. Run the AOSP UiBenchJankTests suite (10 iterations per test)
 BIN_DIR=$PWD/build/bin SERIAL=127.0.0.1:6520 \
-  tests/uibench/run_uibench.sh -p scx_fcp_behavioral -n 1 -r 10
+  tests/uibench/run_uibench.sh -p scx_fcp -n 1 -r 10
 ```
 
 For environment setup, Cuttlefish `4/8/16/32`-vCPU launch, APK build
@@ -265,8 +255,9 @@ class, and idle state.
 
 **How do I mark a custom benchmark thread as a root?**
 
-Use `--frame-pids TID` with the `named` (or `oracle`) build. The `default` and
-`zero-hint` builds accept behavioral admission only.
+Use `--frame-pids TID` with the `named` build (see
+[`artifact/BUILD.md`](artifact/BUILD.md)). The default build accepts behavioral
+admission only.
 
 ## Scope and limitations
 
