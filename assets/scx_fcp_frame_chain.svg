@@ -7,35 +7,33 @@
   .panel { font-size: 12px; font-weight: 700; }
   .lbl { font-size: 10px; }
   .sm { font-size: 9.2px; }
+  .xs { font-size: 8.3px; }
   .mu { fill: #4b5563; }
   .box { stroke: #1f2937; stroke-width: 1; }
   @keyframes ph { 0% { transform: translateX(562px); } 82% { transform: translateX(888px); } 100% { transform: translateX(888px); } }
   .ph { animation: ph 6.0s linear infinite; }
-  /* Block 1: Without token (both lanes animate concurrently) */
-  @keyframes w_bg { 0% { transform: scaleX(0); } 80%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .w_bg { transform-box: fill-box; transform-origin: left center; animation: w_bg 6.0s linear infinite; }
-  @keyframes w_ui { 0% { transform: scaleX(0); } 5%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .w_ui { transform-box: fill-box; transform-origin: left center; animation: w_ui 6.0s linear infinite; }
-  @keyframes w_rt { 0%,6% { transform: scaleX(0); } 19%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .w_rt { transform-box: fill-box; transform-origin: left center; animation: w_rt 6.0s linear infinite; }
-  @keyframes w_st { 0%,20% { transform: scaleX(0); } 56%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .w_st { transform-box: fill-box; transform-origin: left center; animation: w_st 6.0s linear infinite; }
-  @keyframes w_sf { 0%,57% { transform: scaleX(0); } 65%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .w_sf { transform-box: fill-box; transform-origin: left center; animation: w_sf 6.0s linear infinite; }
-  @keyframes w_miss { 0%,65% { opacity: 0; } 68%,95% { opacity: 1; } 100% { opacity: 0; } }
-  .w_miss { animation: w_miss 6.0s linear infinite; }
-  /* Block 2: scx_fcp (big/Prime critical path + isolated LITTLE background run concurrently) */
-  @keyframes f_bg { 0% { transform: scaleX(0); } 80%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .f_bg { transform-box: fill-box; transform-origin: left center; animation: f_bg 6.0s linear infinite; }
-  @keyframes f_ui { 0% { transform: scaleX(0); } 6%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .f_ui { transform-box: fill-box; transform-origin: left center; animation: f_ui 6.0s linear infinite; }
-  @keyframes f_rt { 0%,6% { transform: scaleX(0); } 14%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .f_rt { transform-box: fill-box; transform-origin: left center; animation: f_rt 6.0s linear infinite; }
-  @keyframes f_sf { 0%,14% { transform: scaleX(0); } 21%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
-  .f_sf { transform-box: fill-box; transform-origin: left center; animation: f_sf 6.0s linear infinite; }
-  @keyframes f_ok { 0%,21% { opacity: 0; } 24%,95% { opacity: 1; } 100% { opacity: 0; } }
-  .f_ok { animation: f_ok 6.0s linear infinite; }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .ph { display: none; } }
+  /* Bars stay fully visible at t=0 and static viewers; subtle pulse highlights active stage in sequence */
+  @keyframes p_bg { 0%,80% { opacity: 1; } 90% { opacity: 0.72; } 100% { opacity: 1; } }
+  .w_bg, .f_bg { animation: p_bg 6.0s linear infinite; }
+  @keyframes p_w1 { 0%,8% { filter: brightness(0.92); opacity: 1; } 10%,100% { opacity: 0.92; } }
+  .w_ui { animation: p_w1 6.0s linear infinite; }
+  @keyframes p_w2 { 0%,6% { opacity: 0.85; } 8%,22% { opacity: 1; } 24%,100% { opacity: 0.92; } }
+  .w_rt { animation: p_w2 6.0s linear infinite; }
+  @keyframes p_w3 { 0%,20% { opacity: 0.82; } 22%,58% { opacity: 1; } 60%,100% { opacity: 0.92; } }
+  .w_st { animation: p_w3 6.0s linear infinite; }
+  @keyframes p_w4 { 0%,56% { opacity: 0.85; } 58%,68% { opacity: 1; } 70%,100% { opacity: 0.92; } }
+  .w_sf { animation: p_w4 6.0s linear infinite; }
+  @keyframes p_miss { 0%,62% { opacity: 0.55; } 66%,95% { opacity: 1; } 100% { opacity: 0.55; } }
+  .w_miss { animation: p_miss 6.0s linear infinite; }
+  @keyframes p_f1 { 0%,7% { opacity: 1; } 9%,100% { opacity: 0.92; } }
+  .f_ui { animation: p_f1 6.0s linear infinite; }
+  @keyframes p_f2 { 0%,6% { opacity: 0.85; } 8%,15% { opacity: 1; } 17%,100% { opacity: 0.92; } }
+  .f_rt { animation: p_f2 6.0s linear infinite; }
+  @keyframes p_f3 { 0%,14% { opacity: 0.85; } 16%,23% { opacity: 1; } 25%,100% { opacity: 0.92; } }
+  .f_sf { animation: p_f3 6.0s linear infinite; }
+  @keyframes p_ok { 0%,19% { opacity: 0.55; } 23%,95% { opacity: 1; } 100% { opacity: 0.55; } }
+  .f_ok { animation: p_ok 6.0s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .ph, .pulse { display: none; } }
 </style>
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
@@ -65,7 +63,7 @@
 <rect class="box" x="82" y="99" width="54" height="30" rx="4" fill="#d6e8fa"/>
 <text class="lbl" x="109" y="118" text-anchor="middle" font-weight="700">UI</text>
 <line x1="136" y1="114" x2="160" y2="114" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
-<text class="sm mu" x="148" y="109" text-anchor="middle">wake</text>
+<text class="xs mu" x="149" y="108" text-anchor="middle">wake</text>
 <rect class="box" x="162" y="99" width="66" height="30" rx="4" fill="#fce5c0"/>
 <text class="lbl" x="195" y="118" text-anchor="middle" font-weight="700">Render</text>
 <line x1="228" y1="114" x2="254" y2="114" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
@@ -92,8 +90,8 @@
 
 <!-- 3 Blind-spot tiles -->
 <rect x="20" y="206" width="132" height="122" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
-<circle cx="34" cy="222" r="8" fill="#1c1917"/><text class="s sm" x="34" y="225" text-anchor="middle" style="fill:#ffffff;font-weight:700">1</text>
-<text class="sm" x="46" y="225" font-weight="700">Duty-Cycle Illusion</text>
+<circle cx="33" cy="222" r="7.5" fill="#1c1917"/><text class="s xs" x="33" y="225" text-anchor="middle" style="fill:#ffffff;font-weight:700">1</text>
+<text class="xs" x="45" y="225" font-weight="700">Duty-Cycle Illusion</text>
 <line x1="32" y1="262" x2="140" y2="262" stroke="#6b7280" stroke-width="0.8"/>
 <rect x="36" y="242" width="18" height="20" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.7"/>
 <text class="sm mu" x="96" y="256" text-anchor="middle">long sleep</text>
@@ -165,9 +163,17 @@
 
 <g class="f_ui"><rect x="562" y="221" width="24" height="24" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="574" y="236" text-anchor="middle">UI</text></g>
 <g class="f_rt"><rect x="588" y="221" width="36" height="24" fill="#fce5c0" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="606" y="236" text-anchor="middle">R</text></g>
-<g class="f_sf"><rect x="626" y="221" width="44" height="24" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="648" y="236" text-anchor="middle">SF/HWC</text></g>
-<g class="f_ok"><rect x="678" y="222" width="60" height="22" rx="2" fill="#cde8d5" stroke="#0f8b7d" stroke-width="0.8"/><text class="sm" x="708" y="236" text-anchor="middle" style="fill:#0f8b7d;font-weight:700">On time</text></g>
+<g class="f_sf"><rect x="626" y="221" width="52" height="24" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="652" y="236" text-anchor="middle">SF/HWC</text></g>
+<g class="f_ok"><rect x="686" y="222" width="60" height="22" rx="2" fill="#cde8d5" stroke="#0f8b7d" stroke-width="0.8"/><text class="sm" x="716" y="236" text-anchor="middle" style="fill:#0f8b7d;font-weight:700">On time</text></g>
 <g class="f_bg"><rect x="562" y="255" width="318" height="24" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/><text class="sm" x="721" y="270" text-anchor="middle">BG spinners isolated on LITTLE</text></g>
+
+<!-- Synchronized lane tokens along the bottom track of each lane (zero text overlap) -->
+<g class="pulse">
+  <circle r="2.8" fill="#4d4d4d"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.82;1" path="M562,135 H880"/></circle>
+  <circle r="2.8" fill="#c53030"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.66;1" path="M562,169 H820"/></circle>
+  <circle r="2.8" fill="#0f8b7d"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.24;1" path="M562,245 H678"/></circle>
+  <circle r="2.8" fill="#4d4d4d"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.82;1" path="M562,279 H880"/></circle>
+</g>
 
 <!-- Shared VSYNC deadline + playhead -->
 <line x1="766" y1="98" x2="766" y2="294" stroke="#c53030" stroke-width="1.4" stroke-dasharray="5 3"/>

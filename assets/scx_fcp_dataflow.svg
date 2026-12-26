@@ -48,8 +48,8 @@
   <!-- Token <-> Per-Task BPF Maps -->
   <line x1="273" y1="234" x2="273" y2="264" stroke="#4b5563" stroke-width="1" stroke-dasharray="3 2" marker-start="url(#ahd)" marker-end="url(#ahd)"/>
 
-  <!-- Frame Token -> Stage 2 -->
-  <line x1="340" y1="195" x2="374" y2="201" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
+  <!-- Frame Token -> Stage 2 (level horizontal) -->
+  <line x1="340" y1="201" x2="374" y2="201" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
   <!-- Stage 2 internal -->
   <line x1="443" y1="226" x2="443" y2="238" stroke="#c53030" stroke-width="1" stroke-dasharray="3 2" marker-end="url(#ahc)"/>
 
@@ -68,28 +68,23 @@
 <!-- Synchronized 6.0s multi-path packets (rendered BEHIND nodes so text stays crisp) -->
 <g class="packet">
   <!-- 1. Userspace critical spine (0% -> 42%) -->
-  <circle r="4.5" fill="#0f8b7d" opacity="0">
-    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.39;0.43;1"/>
+  <circle r="4.5" fill="#0f8b7d">
     <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.42;1" path="M96,58 H646"/>
   </circle>
   <!-- 2. Userspace parallel fan-out (16% -> 48%) -->
-  <circle r="4" fill="#c53030" opacity="0">
-    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.16;0.19;0.45;0.49;1"/>
+  <circle r="4" fill="#c53030">
     <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.16;0.48;1" path="M278,58 V106 H825 V58"/>
   </circle>
   <!-- 3. Kernel critical token (8% -> 64% -> Prime/Big FIRST) -->
-  <circle r="5" fill="#0f8b7d" opacity="0">
-    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.08;0.11;0.61;0.65;1"/>
+  <circle r="5" fill="#0f8b7d">
     <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.08;0.64;1" path="M96,58 V293 H190 V195 H340 L376,201 H718 V188 H748"/>
   </circle>
   <!-- 4. Kernel capped fan-out -> Interactive -> Big SECOND (36% -> 86%) -->
-  <circle r="4.5" fill="#2b6cb0" opacity="0">
-    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.36;0.39;0.83;0.87;1"/>
+  <circle r="4.5" fill="#2b6cb0">
     <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.36;0.86;1" path="M443,201 V260 H720 V238 H748"/>
   </circle>
   <!-- 5. Kernel background -> Little isolated (20% -> 92%) -->
-  <circle r="4" fill="#4d4d4d" opacity="0">
-    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.20;0.23;0.89;0.93;1"/>
+  <circle r="4" fill="#4d4d4d">
     <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.20;0.92;1" path="M443,313 H748"/>
   </circle>
 </g>
@@ -145,16 +140,16 @@
   <text class="sm mu m" x="269" y="317" text-anchor="middle">TASK_STORAGE</text>
 
   <!-- Stage 2: Bounded Inheritance -->
-  <rect class="grp" x="362" y="150" width="162" height="196" rx="5"/>
-  <circle cx="378" cy="166" r="8.5" fill="#1c1917"/><text class="s sm" x="378" y="169" text-anchor="middle" style="fill:#ffffff;font-weight:700">2</text>
-  <text class="lbl" x="392" y="170" font-weight="700">Bounded Inheritance</text>
-  <rect class="box" x="376" y="178" width="134" height="46" rx="4" fill="#cde8d5"/>
+  <rect class="grp" x="358" y="150" width="170" height="196" rx="5"/>
+  <circle cx="374" cy="166" r="8.5" fill="#1c1917"/><text class="s sm" x="374" y="169" text-anchor="middle" style="fill:#ffffff;font-weight:700">2</text>
+  <text class="lbl" x="388" y="170" font-weight="700">Bounded Inheritance</text>
+  <rect class="box" x="370" y="178" width="146" height="46" rx="4" fill="#cde8d5"/>
   <text class="lbl" x="443" y="198" text-anchor="middle" font-weight="700">Causal Propagation</text>
   <text class="sm mu" x="443" y="213" text-anchor="middle">Sync IPC &amp; First Peer</text>
-  <rect class="box" x="376" y="240" width="134" height="40" rx="4" fill="#f7d4d4"/>
+  <rect class="box" x="370" y="240" width="146" height="40" rx="4" fill="#f7d4d4"/>
   <text class="lbl" x="443" y="264" text-anchor="middle" font-weight="700">Fan-Out &amp; Depth Cap</text>
-  <rect class="box" x="376" y="294" width="134" height="38" rx="4" fill="#eaecef"/>
-  <text class="lbl" x="443" y="317" text-anchor="middle" font-weight="700">Epoch &amp; Service Guard</text>
+  <rect class="box" x="370" y="294" width="146" height="38" rx="4" fill="#eaecef"/>
+  <text class="sm" x="443" y="317" text-anchor="middle" font-weight="700">Epoch &amp; Service Guard</text>
 
   <!-- Stage 3: Stratified Dispatch -->
   <rect class="grp" x="546" y="150" width="160" height="196" rx="5"/>
