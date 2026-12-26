@@ -1,27 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 350" width="920" height="350" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 412" width="880" height="412" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
 <style>
   text { fill: #1c1917; font-size: 11px; }
   .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
-  .s { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
-  .title { font-size: 14px; font-weight: 700; }
-  .panel { font-size: 12px; font-weight: 700; }
-  .lbl { font-size: 10px; }
-  .sm { font-size: 9.2px; }
-  .xs { font-size: 8.3px; }
+  .title { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; fill: #4b5563; }
+  .lbl { font-size: 11px; }
+  .sm { font-size: 10px; }
   .mu { fill: #4b5563; }
   .box { stroke: #1f2937; stroke-width: 1; }
-  /* Start-complete 8.0s cycle: 0-10% resting full frame, 10.1-13% reset, 13-83% sweep, 83-100% hold */
+
+  /* Start-complete 8.0s linear sweep: 156px..848px (692px) across 13.0%..83.0% (0.101156%/px) */
   @keyframes ph {
-    0%, 10% { transform: translateX(562px); opacity: 0; }
-    12%, 13% { transform: translateX(562px); opacity: 0.7; }
-    83% { transform: translateX(888px); opacity: 0.7; }
-    85%, 100% { transform: translateX(888px); opacity: 0; }
+    0%, 10% { transform: translateX(156px); opacity: 0; }
+    12%, 13% { transform: translateX(156px); opacity: 0.65; }
+    83% { transform: translateX(848px); opacity: 0.65; }
+    85%, 100% { transform: translateX(848px); opacity: 0; }
   }
   .ph { animation: ph 8.0s linear infinite; }
   @keyframes bar_bg {
     0%, 10% { clip-path: inset(0 0% 0 0); }
     10.1%, 13.0% { clip-path: inset(0 100% 0 0); }
-    81.3%, 100% { clip-path: inset(0 0% 0 0); }
+    81.4%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .w_bg, .f_bg { animation: bar_bg 8.0s linear infinite; }
   @keyframes bar_w_ui {
@@ -32,201 +31,189 @@
   .w_ui { animation: bar_w_ui 8.0s linear infinite; }
   @keyframes bar_w_rt {
     0%, 10% { clip-path: inset(0 0% 0 0); }
-    10.1%, 18.2% { clip-path: inset(0 100% 0 0); }
-    29.3%, 100% { clip-path: inset(0 0% 0 0); }
+    10.1%, 18.1% { clip-path: inset(0 100% 0 0); }
+    27.8%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .w_rt { animation: bar_w_rt 8.0s linear infinite; }
   @keyframes bar_w_st {
     0%, 10% { clip-path: inset(0 0% 0 0); }
-    10.1%, 29.7% { clip-path: inset(0 100% 0 0); }
-    61.1%, 100% { clip-path: inset(0 0% 0 0); }
+    10.1%, 28.2% { clip-path: inset(0 100% 0 0); }
+    62.8%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .w_st { animation: bar_w_st 8.0s linear infinite; }
   @keyframes bar_w_sf {
     0%, 10% { clip-path: inset(0 0% 0 0); }
-    10.1%, 61.5% { clip-path: inset(0 100% 0 0); }
-    68.4%, 100% { clip-path: inset(0 0% 0 0); }
+    10.1%, 63.2% { clip-path: inset(0 100% 0 0); }
+    70.9%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .w_sf { animation: bar_w_sf 8.0s linear infinite; }
   @keyframes badge_miss {
     0%, 10% { opacity: 1; }
-    10.1%, 68.4% { opacity: 0; }
-    70.5%, 100% { opacity: 1; }
+    10.1%, 70.9% { opacity: 0; }
+    73.0%, 100% { opacity: 1; }
   }
   .w_miss { animation: badge_miss 8.0s linear infinite; }
   @keyframes bar_f_ui {
     0%, 10% { clip-path: inset(0 0% 0 0); }
     10.1%, 13.0% { clip-path: inset(0 100% 0 0); }
-    18.2%, 100% { clip-path: inset(0 0% 0 0); }
+    17.9%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .f_ui { animation: bar_f_ui 8.0s linear infinite; }
   @keyframes bar_f_rt {
     0%, 10% { clip-path: inset(0 0% 0 0); }
-    10.1%, 18.6% { clip-path: inset(0 100% 0 0); }
-    26.3%, 100% { clip-path: inset(0 0% 0 0); }
+    10.1%, 18.3% { clip-path: inset(0 100% 0 0); }
+    25.7%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .f_rt { animation: bar_f_rt 8.0s linear infinite; }
   @keyframes bar_f_sf {
     0%, 10% { clip-path: inset(0 0% 0 0); }
-    10.1%, 26.7% { clip-path: inset(0 100% 0 0); }
-    37.9%, 100% { clip-path: inset(0 0% 0 0); }
+    10.1%, 26.1% { clip-path: inset(0 100% 0 0); }
+    36.5%, 100% { clip-path: inset(0 0% 0 0); }
   }
   .f_sf { animation: bar_f_sf 8.0s linear infinite; }
   @keyframes badge_ok {
     0%, 10% { opacity: 1; }
-    10.1%, 37.9% { opacity: 0; }
-    40.0%, 100% { opacity: 1; }
+    10.1%, 36.5% { opacity: 0; }
+    38.6%, 100% { opacity: 1; }
   }
   .f_ok { animation: badge_ok 8.0s linear infinite; }
+
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; clip-path: none !important; } .ph { display: none; } }
 </style>
 <defs>
-  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
-  <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#c53030"/></marker>
-  <pattern id="hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
-    <rect width="6" height="6" fill="#ffffff"/>
-    <line x1="0" y1="0" x2="0" y2="6" stroke="#c53030" stroke-width="1.3"/>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
+  <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#c53030"/></marker>
+  <pattern id="hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+    <rect width="7" height="7" fill="#ffffff"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#c53030" stroke-width="1.3"/>
   </pattern>
 </defs>
 
-<rect width="920" height="350" fill="#ffffff"/>
-<text class="title" x="20" y="28">Heterogeneous Frame Pipeline: Cluster Stranding vs. Bounded Token Steering</text>
-<line x1="20" y1="42" x2="900" y2="42" stroke="#d1d5db" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="879" height="411" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+<text class="title" x="24" y="30">Heterogeneous Frame Pipeline: Cluster Stranding vs. Bounded Token Steering</text>
+<text class="sub" x="24" y="49">Low duty-cycle PELT load strands critical stages on LITTLE cores; scx_fcp steers the active chain onto big/Prime.</text>
+<line x1="24" y1="60" x2="856" y2="60" stroke="#e5e7eb" stroke-width="1"/>
 
-<!-- Left Panel (a): Kernel Visibility Blind Spots -->
-<text class="panel" x="230" y="66" text-anchor="middle">(a) Frame Pipeline &amp; Kernel Visibility Gap</text>
+<!-- Top pipeline strip -->
+<text class="sm" x="24" y="99" font-weight="700">VSYNC</text>
+<line x1="62" y1="95" x2="72" y2="95" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
 
-<text class="lbl" x="20" y="177" font-weight="700">User</text>
-<line x1="20" y1="184" x2="440" y2="184" stroke="#1f2937" stroke-width="1.2"/>
-<text class="lbl" x="20" y="196" font-weight="700">Kernel</text>
+<rect class="box" x="74" y="78" width="96" height="34" rx="5" fill="#d6e8fa"/>
+<text class="lbl" x="122" y="94" text-anchor="middle" font-weight="700">UIThread</text>
+<text class="sm mu" x="122" y="106" text-anchor="middle">d=0 · root</text>
 
-<!-- User pipeline -->
-<rect x="74" y="80" width="164" height="58" rx="4" fill="none" stroke="#6b7280" stroke-width="0.9" stroke-dasharray="4 3"/>
-<text class="sm mu" x="80" y="92">Foreground App</text>
-<text class="sm" x="22" y="118" font-weight="700">VSYNC</text>
-<line x1="60" y1="114" x2="80" y2="114" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
-<rect class="box" x="82" y="99" width="54" height="30" rx="4" fill="#d6e8fa"/>
-<text class="lbl" x="109" y="118" text-anchor="middle" font-weight="700">UI</text>
-<line x1="136" y1="114" x2="160" y2="114" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
-<text class="xs mu" x="149" y="108" text-anchor="middle">wake</text>
-<rect class="box" x="162" y="99" width="66" height="30" rx="4" fill="#fce5c0"/>
-<text class="lbl" x="195" y="118" text-anchor="middle" font-weight="700">Render</text>
-<line x1="228" y1="114" x2="254" y2="114" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
-<text class="sm mu" x="241" y="109" text-anchor="middle">IPC</text>
-<rect class="box" x="256" y="93" width="70" height="42" rx="4" fill="#ffffff"/>
-<text class="sm" x="291" y="105" text-anchor="middle" font-weight="700">IPC Pool</text>
-<rect x="266" y="111" width="12" height="17" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/>
-<rect x="285" y="111" width="12" height="17" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
-<rect x="304" y="111" width="12" height="17" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
-<line x1="326" y1="114" x2="348" y2="114" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
-<rect class="box" x="350" y="99" width="84" height="30" rx="4" fill="#cde8d5"/>
-<text class="lbl" x="392" y="118" text-anchor="middle" font-weight="700">Compositor</text>
+<line x1="170" y1="95" x2="234" y2="95" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
+<text class="mu m" x="202" y="88" text-anchor="middle" style="font-size:9px">n_same=1</text>
 
-<!-- Worker Pool -->
-<rect x="130" y="146" width="214" height="28" rx="4" fill="#f7d4d4" fill-opacity="0.55" stroke="#1f2937" stroke-width="0.8"/>
-<text class="sm" x="138" y="164" font-weight="700">Worker Pool</text>
-<rect x="214" y="153" width="14" height="14" rx="1" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.7"/>
-<rect x="234" y="153" width="14" height="14" rx="1" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.7"/>
-<rect x="254" y="153" width="14" height="14" rx="1" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.7"/>
-<rect x="274" y="153" width="14" height="14" rx="1" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.7"/>
-<text class="sm mu" x="296" y="164">…</text>
-<rect x="316" y="153" width="14" height="14" rx="1" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.7"/>
-<line x1="195" y1="129" x2="195" y2="144" stroke="#c53030" stroke-width="1" stroke-dasharray="3 2" marker-end="url(#ahc)"/>
+<rect class="box" x="236" y="78" width="114" height="34" rx="5" fill="#fce5c0"/>
+<text class="lbl" x="293" y="94" text-anchor="middle" font-weight="700">RenderThread</text>
+<text class="sm mu" x="293" y="106" text-anchor="middle">d=1 · first peer</text>
 
-<!-- 3 Blind-spot tiles -->
-<rect x="20" y="206" width="132" height="122" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
-<circle cx="33" cy="222" r="7.5" fill="#1c1917"/><text class="s xs" x="33" y="225" text-anchor="middle" style="fill:#ffffff;font-weight:700">1</text>
-<text class="xs" x="45" y="225" font-weight="700">Duty-Cycle Illusion</text>
-<line x1="32" y1="262" x2="140" y2="262" stroke="#6b7280" stroke-width="0.8"/>
-<rect x="36" y="242" width="18" height="20" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.7"/>
-<text class="sm mu" x="96" y="256" text-anchor="middle">long sleep</text>
-<text class="sm mu" x="86" y="278" text-anchor="middle">low tracked load</text>
-<line x1="86" y1="282" x2="86" y2="294" stroke="#374151" stroke-width="0.8" marker-end="url(#ah)"/>
-<rect x="30" y="296" width="112" height="22" rx="2" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/>
-<text class="sm" x="86" y="311" text-anchor="middle" font-weight="700">Placed on LITTLE</text>
+<line x1="350" y1="95" x2="434" y2="95" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
+<text class="mu" x="392" y="88" text-anchor="middle" style="font-size:9.3px">Binder SYNC</text>
 
-<rect x="164" y="206" width="132" height="122" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
-<circle cx="178" cy="222" r="8" fill="#1c1917"/><text class="s sm" x="178" y="225" text-anchor="middle" style="fill:#ffffff;font-weight:700">2</text>
-<text class="sm" x="190" y="225" font-weight="700">Ownerless Waitq</text>
-<rect x="174" y="242" width="42" height="20" rx="2" fill="#fce5c0" stroke="#1f2937" stroke-width="0.7"/>
-<text class="sm" x="195" y="255" text-anchor="middle">Caller</text>
-<rect x="242" y="242" width="44" height="20" rx="2" fill="#eaecef" stroke="#1f2937" stroke-width="0.7"/>
-<text class="sm" x="264" y="255" text-anchor="middle">Pool</text>
-<line x1="216" y1="252" x2="242" y2="252" stroke="#6b7280" stroke-width="0.9" stroke-dasharray="2 2"/>
-<line x1="225" y1="246" x2="233" y2="258" stroke="#c53030" stroke-width="1.4"/>
-<line x1="233" y1="246" x2="225" y2="258" stroke="#c53030" stroke-width="1.4"/>
-<text class="sm mu" x="230" y="278" text-anchor="middle">no lock owner</text>
-<line x1="230" y1="282" x2="230" y2="294" stroke="#374151" stroke-width="0.8" marker-end="url(#ah)"/>
-<rect x="174" y="296" width="112" height="22" rx="2" fill="#f7d4d4" stroke="#c53030" stroke-width="0.8"/>
-<text class="sm" x="230" y="311" text-anchor="middle" font-weight="700">No Inheritance</text>
+<rect class="box" x="436" y="78" width="106" height="34" rx="5" fill="#cde8d5"/>
+<text class="lbl" x="489" y="94" text-anchor="middle" font-weight="700">surfaceflinger</text>
+<text class="sm mu" x="489" y="106" text-anchor="middle">SYNC target</text>
 
-<rect x="308" y="206" width="132" height="122" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
-<circle cx="322" cy="222" r="8" fill="#1c1917"/><text class="s sm" x="322" y="225" text-anchor="middle" style="fill:#ffffff;font-weight:700">3</text>
-<text class="sm" x="334" y="225" font-weight="700">Fan-Out Flood</text>
-<rect x="320" y="242" width="108" height="20" fill="#ffffff" stroke="#4d4d4d" stroke-width="0.8"/>
-<rect x="323" y="245" width="14" height="14" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.6"/>
-<rect x="339" y="245" width="14" height="14" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.6"/>
-<rect x="355" y="245" width="14" height="14" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.6"/>
-<rect x="371" y="245" width="14" height="14" fill="#f7d4d4" stroke="#1f2937" stroke-width="0.6"/>
-<rect x="394" y="245" width="31" height="14" fill="#cde8d5" stroke="#1f2937" stroke-width="0.6"/>
-<text class="sm" x="409" y="255" text-anchor="middle">SF</text>
-<text class="sm mu" x="374" y="278" text-anchor="middle">workers flood queue</text>
-<line x1="374" y1="282" x2="374" y2="294" stroke="#374151" stroke-width="0.8" marker-end="url(#ah)"/>
-<rect x="318" y="296" width="112" height="22" rx="2" fill="#f7d4d4" stroke="#c53030" stroke-width="0.8"/>
-<text class="sm" x="374" y="311" text-anchor="middle" font-weight="700">SF Delayed</text>
+<line x1="542" y1="95" x2="588" y2="95" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
+<text class="mu m" x="565" y="88" text-anchor="middle" style="font-size:9px">SYNC</text>
 
-<!-- Vertical divider -->
-<line x1="456" y1="58" x2="456" y2="336" stroke="#d1d5db" stroke-width="1"/>
+<rect class="box" x="590" y="78" width="100" height="34" rx="5" fill="#cde8d5"/>
+<text class="lbl" x="640" y="94" text-anchor="middle" font-weight="700">hwcomposer</text>
+<text class="sm mu" x="640" y="106" text-anchor="middle">display sink</text>
 
-<!-- Right Panel (b): Synchronized Two-Lane Cluster Timeline -->
-<text class="panel" x="686" y="66" text-anchor="middle">(b) Heterogeneous Cluster Timeline (16.67 ms VSYNC)</text>
+<rect class="box" x="722" y="78" width="134" height="34" rx="5" fill="#f7d4d4"/>
+<text class="lbl" x="789" y="94" text-anchor="middle" font-weight="700">Worker Pool</text>
+<text class="sm mu" x="789" y="106" text-anchor="middle">capped → Interactive</text>
 
-<!-- Block 1: Without token -->
-<text class="lbl" x="474" y="96" font-weight="700">1. Without token propagation</text>
-<rect x="562" y="106" width="326" height="68" fill="#ffffff" stroke="#d1d5db" stroke-width="0.8"/>
-<line x1="562" y1="140" x2="888" y2="140" stroke="#e5e7eb" stroke-width="0.8"/>
-<rect x="474" y="110" width="82" height="26" rx="2" fill="#ffffff" stroke="#6b7280" stroke-width="0.7"/>
-<text class="sm" x="515" y="126" text-anchor="middle" font-weight="700">Gold / Prime</text>
-<rect x="474" y="144" width="82" height="26" rx="2" fill="#ffffff" stroke="#6b7280" stroke-width="0.7"/>
-<text class="sm" x="515" y="160" text-anchor="middle" font-weight="700">Silver / LITTLE</text>
+<path d="M293,112 V130 H789 V114" fill="none" stroke="#c53030" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ahc)"/>
+<rect x="472" y="121" width="146" height="16" rx="2" fill="#ffffff"/>
+<text class="sm" x="545" y="133" text-anchor="middle" style="fill:#c53030">parallel fan-out (capped)</text>
 
-<g class="w_bg"><rect x="562" y="111" width="318" height="24" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/><text class="sm" x="682" y="126" text-anchor="middle">BG spinners occupy big cores</text></g>
-<g class="w_ui"><rect x="562" y="145" width="22" height="24" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="573" y="160" text-anchor="middle">UI</text></g>
-<g class="w_rt"><rect x="586" y="145" width="52" height="24" fill="#fce5c0" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="612" y="160" text-anchor="middle">Render</text></g>
-<g class="w_st"><rect x="640" y="145" width="146" height="24" fill="url(#hatch)" stroke="#c53030" stroke-width="0.8"/><rect x="668" y="149" width="90" height="16" rx="2" fill="#ffffff" fill-opacity="0.92"/><text class="sm" x="713" y="160" text-anchor="middle" style="fill:#c53030;font-weight:700">Fence / RQ stall</text></g>
-<g class="w_sf"><rect x="788" y="145" width="32" height="24" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="804" y="160" text-anchor="middle">SF</text></g>
-<g class="w_miss"><rect x="826" y="146" width="54" height="22" rx="2" fill="#f7d4d4" stroke="#c53030" stroke-width="0.8"/><text class="sm" x="853" y="160" text-anchor="middle" style="fill:#c53030;font-weight:700">Miss</text></g>
+<line x1="24" y1="146" x2="856" y2="146" stroke="#e5e7eb" stroke-width="1"/>
 
-<!-- Block 2: scx_fcp -->
-<text class="lbl" x="474" y="206" font-weight="700">2. scx_fcp (bounded token inheritance)</text>
-<rect x="562" y="216" width="326" height="68" fill="#ffffff" stroke="#d1d5db" stroke-width="0.8"/>
-<line x1="562" y1="250" x2="888" y2="250" stroke="#e5e7eb" stroke-width="0.8"/>
-<rect x="474" y="220" width="82" height="26" rx="2" fill="#ffffff" stroke="#6b7280" stroke-width="0.7"/>
-<text class="sm" x="515" y="236" text-anchor="middle" font-weight="700">Gold / Prime</text>
-<rect x="474" y="254" width="82" height="26" rx="2" fill="#ffffff" stroke="#6b7280" stroke-width="0.7"/>
-<text class="sm" x="515" y="270" text-anchor="middle" font-weight="700">Silver / LITTLE</text>
+<!-- Scenario 1: Without token propagation -->
+<text class="lbl" x="24" y="175" font-weight="700">1. Without token propagation</text>
+<rect x="156" y="182" width="692" height="72" fill="#ffffff" stroke="#d1d5db" stroke-width="0.9"/>
+<line x1="156" y1="218" x2="848" y2="218" stroke="#e5e7eb" stroke-width="0.9"/>
+<rect x="24" y="186" width="120" height="28" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
+<text class="sm" x="84" y="204" text-anchor="middle" font-weight="700">Gold / Prime</text>
+<rect x="24" y="220" width="120" height="28" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
+<text class="sm" x="84" y="238" text-anchor="middle" font-weight="700">Silver / LITTLE</text>
 
-<g class="f_ui"><rect x="562" y="221" width="24" height="24" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="574" y="236" text-anchor="middle">UI</text></g>
-<g class="f_rt"><rect x="588" y="221" width="36" height="24" fill="#fce5c0" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="606" y="236" text-anchor="middle">R</text></g>
-<g class="f_sf"><rect x="626" y="221" width="52" height="24" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="652" y="236" text-anchor="middle">SF/HWC</text></g>
-<g class="f_ok"><rect x="686" y="222" width="60" height="22" rx="2" fill="#cde8d5" stroke="#0f8b7d" stroke-width="0.8"/><text class="sm" x="716" y="236" text-anchor="middle" style="fill:#0f8b7d;font-weight:700">On time</text></g>
-<g class="f_bg"><rect x="562" y="255" width="318" height="24" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/><text class="sm" x="721" y="270" text-anchor="middle">BG spinners isolated on LITTLE</text></g>
+<g class="w_bg">
+  <rect x="156" y="186" width="676" height="28" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/>
+  <text class="sm" x="385" y="204" text-anchor="middle">BG spinners occupy big/Prime cores</text>
+</g>
+<g class="w_ui">
+  <rect x="156" y="220" width="46" height="28" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.8"/>
+  <text class="sm" x="179" y="238" text-anchor="middle" font-weight="700">UI</text>
+</g>
+<g class="w_rt">
+  <rect x="206" y="220" width="96" height="28" fill="#fce5c0" stroke="#1f2937" stroke-width="0.8"/>
+  <text class="sm" x="254" y="238" text-anchor="middle" font-weight="700">Render</text>
+</g>
+<g class="w_st">
+  <rect x="306" y="220" width="342" height="28" fill="url(#hatch)" stroke="#c53030" stroke-width="0.8"/>
+  <rect x="370" y="224" width="184" height="20" rx="2" fill="#ffffff" fill-opacity="0.94"/>
+  <text class="sm" x="462" y="238" text-anchor="middle" style="fill:#c53030;font-weight:700">Fence / LITTLE runqueue stall</text>
+</g>
+<g class="w_sf">
+  <rect x="652" y="220" width="76" height="28" fill="#cde8d5" stroke="#1f2937" stroke-width="0.8"/>
+  <text class="sm" x="690" y="238" text-anchor="middle" font-weight="700">SF/HWC</text>
+</g>
+<g class="w_miss">
+  <rect x="738" y="221" width="94" height="26" rx="3" fill="#f7d4d4" stroke="#c53030" stroke-width="0.9"/>
+  <text class="sm" x="785" y="238" text-anchor="middle" style="fill:#9b1c1c;font-weight:700">Miss VSYNC</text>
+</g>
+
+<!-- Scenario 2: scx_fcp -->
+<text class="lbl" x="24" y="281" font-weight="700">2. scx_fcp (bounded token inheritance)</text>
+<rect x="156" y="288" width="692" height="72" fill="#ffffff" stroke="#d1d5db" stroke-width="0.9"/>
+<line x1="156" y1="324" x2="848" y2="324" stroke="#e5e7eb" stroke-width="0.9"/>
+<rect x="24" y="292" width="120" height="28" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
+<text class="sm" x="84" y="310" text-anchor="middle" font-weight="700">Gold / Prime</text>
+<rect x="24" y="326" width="120" height="28" rx="3" fill="#ffffff" stroke="#9ca3af" stroke-width="0.8"/>
+<text class="sm" x="84" y="344" text-anchor="middle" font-weight="700">Silver / LITTLE</text>
+
+<g class="f_ui">
+  <rect x="156" y="292" width="48" height="28" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.8"/>
+  <text class="sm" x="180" y="310" text-anchor="middle" font-weight="700">UI</text>
+</g>
+<g class="f_rt">
+  <rect x="208" y="292" width="74" height="28" fill="#fce5c0" stroke="#1f2937" stroke-width="0.8"/>
+  <text class="sm" x="245" y="310" text-anchor="middle" font-weight="700">Render</text>
+</g>
+<g class="f_sf">
+  <rect x="286" y="292" width="102" height="28" fill="#cde8d5" stroke="#1f2937" stroke-width="0.8"/>
+  <text class="sm" x="337" y="310" text-anchor="middle" font-weight="700">SF / HWC</text>
+</g>
+<g class="f_ok">
+  <rect x="400" y="293" width="106" height="26" rx="3" fill="#cde8d5" stroke="#0f8b7d" stroke-width="0.9"/>
+  <text class="sm" x="453" y="310" text-anchor="middle" style="fill:#135c43;font-weight:700">On time</text>
+</g>
+<g class="f_bg">
+  <rect x="156" y="326" width="676" height="28" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/>
+  <text class="sm" x="385" y="344" text-anchor="middle">BG spinners isolated on LITTLE cores</text>
+</g>
 
 <!-- Shared VSYNC deadline + playhead -->
-<line x1="766" y1="98" x2="766" y2="294" stroke="#c53030" stroke-width="1.4" stroke-dasharray="5 3"/>
-<text class="sm" x="766" y="92" text-anchor="middle" style="fill:#c53030;font-weight:700">16.67 ms VSYNC</text>
-<line class="ph" x1="0" y1="104" x2="0" y2="288" stroke="#2b6cb0" stroke-width="1.2" opacity="0.55"/>
+<line x1="618" y1="170" x2="618" y2="366" stroke="#c53030" stroke-width="1.4" stroke-dasharray="5 3"/>
+<text class="sm" x="618" y="164" text-anchor="middle" style="fill:#c53030;font-weight:700">16.67 ms VSYNC</text>
+<line class="ph" x1="0" y1="178" x2="0" y2="362" stroke="#2b6cb0" stroke-width="1.4"/>
 
 <!-- Time axis -->
-<line x1="562" y1="296" x2="892" y2="296" stroke="#1f2937" stroke-width="0.9" marker-end="url(#ah)"/>
-<text class="sm mu" x="562" y="308" text-anchor="middle">0</text>
-<text class="sm mu" x="664" y="308" text-anchor="middle">8 ms</text>
-<text class="sm mu" x="888" y="308" text-anchor="end">time →</text>
+<line x1="156" y1="372" x2="852" y2="372" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
+<text class="sm mu" x="156" y="384" text-anchor="middle">0</text>
+<text class="sm mu" x="378" y="384" text-anchor="middle">8 ms</text>
+<text class="sm mu" x="618" y="384" text-anchor="middle">16.67 ms</text>
+<text class="sm mu" x="848" y="384" text-anchor="end">time →</text>
 
 <!-- Compact legend -->
-<rect x="474" y="320" width="12" height="10" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.6"/><text class="sm" x="490" y="329">UI</text>
-<rect x="518" y="320" width="12" height="10" fill="#fce5c0" stroke="#1f2937" stroke-width="0.6"/><text class="sm" x="534" y="329">Render</text>
-<rect x="582" y="320" width="12" height="10" fill="#cde8d5" stroke="#1f2937" stroke-width="0.6"/><text class="sm" x="598" y="329">SF / HWC</text>
-<rect x="658" y="320" width="12" height="10" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.6"/><text class="sm" x="674" y="329">BG spinners</text>
-<rect x="748" y="320" width="12" height="10" fill="url(#hatch)" stroke="#c53030" stroke-width="0.6"/><text class="sm" x="764" y="329">Fence / RQ stall</text>
+<rect x="156" y="392" width="12" height="10" fill="#d6e8fa" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="174" y="401">UI</text>
+<rect x="216" y="392" width="12" height="10" fill="#fce5c0" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="234" y="401">Render</text>
+<rect x="298" y="392" width="12" height="10" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="316" y="401">SF / HWC</text>
+<rect x="392" y="392" width="12" height="10" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.7"/><text class="sm" x="410" y="401">BG spinners</text>
+<rect x="498" y="392" width="12" height="10" fill="url(#hatch)" stroke="#c53030" stroke-width="0.7"/><text class="sm" x="516" y="401">Fence / LITTLE runqueue stall</text>
 </svg>

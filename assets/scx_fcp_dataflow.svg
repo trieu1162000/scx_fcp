@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 362" width="920" height="362" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 402" width="880" height="402" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
 <style>
   text { fill: #1c1917; font-size: 11px; }
   .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
   .s { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
-  .title { font-size: 14px; font-weight: 700; }
+  .title { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; fill: #4b5563; }
   .lbl { font-size: 10.5px; }
-  .sm { font-size: 9.2px; }
+  .sm { font-size: 9.5px; }
   .mu { fill: #4b5563; }
   .box { stroke: #1f2937; stroke-width: 1; }
   .grp { fill: none; stroke: #6b7280; stroke-width: 0.9; stroke-dasharray: 4 3; }
@@ -13,152 +14,166 @@
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
   <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#c53030"/></marker>
+  <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#6b7280"/></marker>
   <marker id="ahd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#4b5563"/></marker>
 </defs>
 
-<rect width="920" height="362" fill="#ffffff"/>
-<text class="title" x="28" y="24">System Architecture of scx_fcp: Admission, Token Inheritance, and Cluster Steering</text>
+<rect x="0.5" y="0.5" width="879" height="401" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+<text class="title" x="24" y="30">System Architecture of scx_fcp: Admission, Token Inheritance, and Cluster Steering</text>
+<text class="sub" x="24" y="49">Three kernel stages map frame wakeups from userspace pipelines onto stratified global DSQs and asymmetric cores.</text>
+<line x1="24" y1="60" x2="856" y2="60" stroke="#e5e7eb" stroke-width="1"/>
 
 <!-- User / Kernel divider -->
-<text class="lbl" x="28" y="118" font-weight="700">User</text>
-<line x1="28" y1="124" x2="896" y2="124" stroke="#1f2937" stroke-width="1.3"/>
-<text class="lbl" x="28" y="138" font-weight="700">Kernel</text>
+<text class="lbl" x="24" y="148" font-weight="700">User</text>
+<line x1="24" y1="154" x2="856" y2="154" stroke="#1f2937" stroke-width="1.2"/>
+<text class="lbl" x="24" y="168" font-weight="700">Kernel</text>
 
-<!-- Edges layer (rendered below packets and nodes) -->
+<!-- Edges layer -->
 <g class="edges">
   <!-- User pipeline -->
-  <line x1="164" y1="58" x2="206" y2="58" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
-  <text class="sm mu" x="185" y="52" text-anchor="middle">seq.</text>
-  <line x1="348" y1="58" x2="390" y2="58" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
-  <text class="sm mu" x="369" y="52" text-anchor="middle">sync IPC</text>
-  <line x1="532" y1="58" x2="574" y2="58" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
-  <text class="sm mu" x="553" y="52" text-anchor="middle">sync IPC</text>
-  <path d="M278,82 V106 H825 V82" fill="none" stroke="#c53030" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ahc)"/>
-  <text class="sm" x="551" y="101" text-anchor="middle" style="fill:#c53030">parallel fan-out (capped)</text>
+  <line x1="148" y1="97" x2="188" y2="97" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
+  <text class="sm mu" x="168" y="90" text-anchor="middle">seq.</text>
+  <line x1="320" y1="97" x2="364" y2="97" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
+  <text class="sm mu" x="342" y="90" text-anchor="middle">sync IPC</text>
+  <line x1="492" y1="97" x2="536" y2="97" stroke="#1f2937" stroke-width="1.1" marker-end="url(#ah)"/>
+  <text class="sm mu" x="514" y="90" text-anchor="middle">sync IPC</text>
+  <path d="M255,118 V138 H786 V120" fill="none" stroke="#c53030" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ahc)"/>
+  <rect x="448" y="129" width="144" height="15" rx="2" fill="#ffffff"/>
+  <text class="sm" x="520" y="140" text-anchor="middle" style="fill:#c53030">parallel fan-out (capped)</text>
 
   <!-- Wakeup observation into Stage 1 -->
-  <line x1="96" y1="82" x2="96" y2="148" stroke="#0f8b7d" stroke-width="1.3" marker-end="url(#ah)"/>
-  <text class="sm mu" x="103" y="114">wakeups</text>
+  <line x1="86" y1="118" x2="86" y2="176" stroke="#0f8b7d" stroke-width="1.3" marker-end="url(#ah)"/>
+  <text class="sm mu" x="93" y="144">wakeups</text>
 
   <!-- Stage 1 internal & to Frame Token -->
-  <line x1="106" y1="234" x2="106" y2="266" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
-  <path d="M170,293 H190 V195 H204" fill="none" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
+  <line x1="101" y1="260" x2="101" y2="292" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
+  <path d="M166,318 H186 V222 H196" fill="none" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
 
   <!-- Token <-> Per-Task BPF Maps -->
-  <line x1="273" y1="234" x2="273" y2="264" stroke="#4b5563" stroke-width="1" stroke-dasharray="3 2" marker-start="url(#ahd)" marker-end="url(#ahd)"/>
+  <line x1="264" y1="260" x2="264" y2="290" stroke="#4b5563" stroke-width="1" stroke-dasharray="3 2" marker-start="url(#ahd)" marker-end="url(#ahd)"/>
 
-  <!-- Frame Token -> Stage 2 (level horizontal) -->
-  <line x1="340" y1="201" x2="374" y2="201" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
+  <!-- Frame Token -> Stage 2 -->
+  <line x1="330" y1="230" x2="360" y2="230" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
+
   <!-- Stage 2 internal -->
-  <line x1="443" y1="226" x2="443" y2="238" stroke="#c53030" stroke-width="1" stroke-dasharray="3 2" marker-end="url(#ahc)"/>
+  <line x1="432" y1="252" x2="432" y2="264" stroke="#c53030" stroke-width="1" stroke-dasharray="3 2" marker-end="url(#ahc)"/>
+  <line x1="432" y1="304" x2="432" y2="314" stroke="#6b7280" stroke-width="1" stroke-dasharray="3 2" marker-end="url(#ahg)"/>
 
-  <!-- Stage 2 -> Stage 3 -->
-  <line x1="510" y1="201" x2="558" y2="201" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
-  <line x1="510" y1="260" x2="558" y2="260" stroke="#c53030" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ahc)"/>
-  <line x1="510" y1="313" x2="558" y2="313" stroke="#4d4d4d" stroke-width="1.1" marker-end="url(#ah)"/>
+  <!-- Stage 2 -> Stage 3 (semantic paths matched to main.bpf.c) -->
+  <line x1="502" y1="230" x2="546" y2="230" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
+  <line x1="502" y1="285" x2="546" y2="285" stroke="#c53030" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ahc)"/>
+  <!-- Revocation demotes expired/stopped tokens back to classify_task_tier() -->
+  <path d="M502,334 H522 V296 H546" fill="none" stroke="#6b7280" stroke-width="1" stroke-dasharray="3 2" marker-end="url(#ahg)"/>
+  <rect x="504" y="309" width="36" height="12" rx="2" fill="#ffffff"/>
+  <text class="sm mu" x="522" y="318" text-anchor="middle" style="font-size:8.8px">revoke</text>
+  <!-- Non-token background tasks enter Background Queue directly via classify_task_tier() -->
+  <path d="M261,346 V380 H613 V354" fill="none" stroke="#4d4d4d" stroke-width="1.1" marker-end="url(#ah)"/>
+  <rect x="336" y="372" width="194" height="15" rx="2" fill="#ffffff"/>
+  <text class="sm mu m" x="433" y="383" text-anchor="middle" style="font-size:9px">non-token (classify_task_tier)</text>
 
   <!-- Stage 3 -> Asymmetric Cores -->
-  <path d="M692,201 H718 V188 H746" fill="none" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
-  <path d="M718,201 V226 H746" fill="none" stroke="#0f8b7d" stroke-width="1.0" marker-end="url(#ah)"/>
-  <path d="M692,260 H720 V238 H746" fill="none" stroke="#2b6cb0" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ah)"/>
-  <line x1="692" y1="313" x2="746" y2="313" stroke="#4d4d4d" stroke-width="1.1" marker-end="url(#ah)"/>
+  <path d="M678,230 H700 V218 H722" fill="none" stroke="#0f8b7d" stroke-width="1.2" marker-end="url(#ah)"/>
+  <path d="M700,230 V256 H722" fill="none" stroke="#0f8b7d" stroke-width="1.0" marker-end="url(#ah)"/>
+  <path d="M678,285 H700 V268 H722" fill="none" stroke="#2b6cb0" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ah)"/>
+  <line x1="678" y1="334" x2="722" y2="334" stroke="#4d4d4d" stroke-width="1.1" marker-end="url(#ah)"/>
 </g>
 
 <!-- Nodes layer -->
 <g class="nodes">
   <!-- User pills -->
-  <rect class="box" x="28" y="36" width="136" height="46" rx="5" fill="#d6e8fa"/>
-  <text class="lbl" x="96" y="56" text-anchor="middle" font-weight="700">UI Thread</text>
-  <text class="sm mu" x="96" y="72" text-anchor="middle">Frame Root</text>
+  <rect class="box" x="24" y="76" width="124" height="42" rx="5" fill="#d6e8fa"/>
+  <text class="lbl" x="86" y="95" text-anchor="middle" font-weight="700">UI Thread</text>
+  <text class="sm mu" x="86" y="109" text-anchor="middle">Frame Root</text>
 
-  <rect class="box" x="208" y="36" width="140" height="46" rx="5" fill="#fce5c0"/>
-  <text class="lbl" x="278" y="56" text-anchor="middle" font-weight="700">Render Thread</text>
-  <text class="sm mu" x="278" y="72" text-anchor="middle">First Peer</text>
+  <rect class="box" x="190" y="76" width="130" height="42" rx="5" fill="#fce5c0"/>
+  <text class="lbl" x="255" y="95" text-anchor="middle" font-weight="700">Render Thread</text>
+  <text class="sm mu" x="255" y="109" text-anchor="middle">First Peer</text>
 
-  <rect class="box" x="392" y="36" width="140" height="46" rx="5" fill="#d6e8fa"/>
-  <text class="lbl" x="462" y="56" text-anchor="middle" font-weight="700">IPC Worker</text>
-  <text class="sm mu" x="462" y="72" text-anchor="middle">Sync Target</text>
+  <rect class="box" x="366" y="76" width="126" height="42" rx="5" fill="#d6e8fa"/>
+  <text class="lbl" x="429" y="95" text-anchor="middle" font-weight="700">IPC Worker</text>
+  <text class="sm mu" x="429" y="109" text-anchor="middle">Sync Target</text>
 
-  <rect class="box" x="576" y="36" width="140" height="46" rx="5" fill="#cde8d5"/>
-  <text class="lbl" x="646" y="56" text-anchor="middle" font-weight="700">Compositor</text>
-  <text class="sm mu" x="646" y="72" text-anchor="middle">Display Sink</text>
+  <rect class="box" x="538" y="76" width="126" height="42" rx="5" fill="#cde8d5"/>
+  <text class="lbl" x="601" y="95" text-anchor="middle" font-weight="700">Compositor</text>
+  <text class="sm mu" x="601" y="109" text-anchor="middle">Display Sink</text>
 
-  <rect class="box" x="754" y="36" width="142" height="46" rx="5" fill="#f7d4d4"/>
-  <text class="lbl" x="825" y="56" text-anchor="middle" font-weight="700">Worker Pool</text>
-  <text class="sm mu" x="825" y="72" text-anchor="middle">Parallel Peers</text>
+  <rect class="box" x="716" y="76" width="140" height="42" rx="5" fill="#f7d4d4"/>
+  <text class="lbl" x="786" y="95" text-anchor="middle" font-weight="700">Worker Pool</text>
+  <text class="sm mu" x="786" y="109" text-anchor="middle">Parallel Peers</text>
 
   <!-- Stage 1: Root Admission -->
-  <rect class="grp" x="28" y="150" width="156" height="196" rx="5"/>
-  <circle cx="44" cy="166" r="8.5" fill="#1c1917"/><text class="s sm" x="44" y="169" text-anchor="middle" style="fill:#ffffff;font-weight:700">1</text>
-  <text class="lbl" x="58" y="170" font-weight="700">Root Admission</text>
-  <rect class="box" x="42" y="186" width="128" height="48" rx="4" fill="#fce5c0"/>
-  <text class="lbl" x="106" y="207" text-anchor="middle" font-weight="700">DAG-Source Filter</text>
-  <text class="sm mu" x="106" y="222" text-anchor="middle">excludes pool peers</text>
-  <rect class="box" x="42" y="268" width="128" height="50" rx="4" fill="#cde8d5"/>
-  <text class="lbl" x="106" y="290" text-anchor="middle" font-weight="700">Periodicity Tracker</text>
-  <text class="sm mu" x="106" y="305" text-anchor="middle">admits frame roots</text>
+  <rect class="grp" x="24" y="178" width="154" height="186" rx="5"/>
+  <circle cx="40" cy="194" r="8.5" fill="#1c1917"/><text class="s sm" x="40" y="197" text-anchor="middle" style="fill:#ffffff;font-weight:700">1</text>
+  <text class="lbl" x="54" y="198" font-weight="700">Root Admission</text>
+  <rect class="box" x="36" y="214" width="130" height="46" rx="4" fill="#fce5c0"/>
+  <text class="lbl" x="101" y="234" text-anchor="middle" font-weight="700">DAG-Source Filter</text>
+  <text class="sm mu" x="101" y="249" text-anchor="middle">excludes pool peers</text>
+  <rect class="box" x="36" y="294" width="130" height="48" rx="4" fill="#cde8d5"/>
+  <text class="lbl" x="101" y="315" text-anchor="middle" font-weight="700">Periodicity Tracker</text>
+  <text class="sm mu" x="101" y="330" text-anchor="middle">admits frame roots</text>
 
   <!-- Center: Frame Token & Per-Task BPF Maps -->
-  <rect class="box" x="206" y="156" width="134" height="78" rx="5" fill="#cde8d5"/>
-  <text class="lbl" x="273" y="177" text-anchor="middle" font-weight="700">Frame Token</text>
-  <rect x="216" y="190" width="35" height="28" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
-  <text class="sm" x="233" y="208" text-anchor="middle">Epoch</text>
-  <rect x="255" y="190" width="37" height="28" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
-  <text class="sm" x="273" y="208" text-anchor="middle">Budget</text>
-  <rect x="296" y="190" width="34" height="28" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
-  <text class="sm" x="313" y="208" text-anchor="middle">Depth</text>
+  <rect class="box" x="198" y="184" width="132" height="76" rx="5" fill="#cde8d5"/>
+  <text class="lbl" x="264" y="205" text-anchor="middle" font-weight="700">Frame Token</text>
+  <rect x="206" y="218" width="36" height="28" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
+  <text class="sm" x="224" y="235" text-anchor="middle">Epoch</text>
+  <rect x="246" y="218" width="36" height="28" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
+  <text class="sm" x="264" y="235" text-anchor="middle">Budget</text>
+  <rect x="286" y="218" width="36" height="28" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="0.7"/>
+  <text class="sm" x="304" y="235" text-anchor="middle">Depth</text>
 
-  <rect x="214" y="266" width="126" height="52" rx="4" fill="#e0e3e8" stroke="#4d4d4d" stroke-width="0.8"/>
-  <rect x="210" y="272" width="126" height="52" rx="4" fill="#f2f3f6" stroke="#4d4d4d" stroke-width="0.8"/>
-  <rect class="box" x="206" y="278" width="126" height="52" rx="4" fill="#ffffff"/>
-  <text class="lbl" x="269" y="301" text-anchor="middle" font-weight="700">Per-Task BPF Maps</text>
-  <text class="sm mu m" x="269" y="317" text-anchor="middle">TASK_STORAGE</text>
+  <rect x="206" y="286" width="124" height="48" rx="4" fill="#e0e3e8" stroke="#4d4d4d" stroke-width="0.8"/>
+  <rect x="202" y="292" width="124" height="48" rx="4" fill="#f2f3f6" stroke="#4d4d4d" stroke-width="0.8"/>
+  <rect class="box" x="198" y="298" width="124" height="48" rx="4" fill="#ffffff"/>
+  <text class="lbl" x="260" y="319" text-anchor="middle" font-weight="700">Per-Task BPF Maps</text>
+  <text class="sm mu m" x="260" y="335" text-anchor="middle">TASK_STORAGE</text>
 
   <!-- Stage 2: Bounded Inheritance -->
-  <rect class="grp" x="358" y="150" width="170" height="196" rx="5"/>
-  <circle cx="374" cy="166" r="8.5" fill="#1c1917"/><text class="s sm" x="374" y="169" text-anchor="middle" style="fill:#ffffff;font-weight:700">2</text>
-  <text class="lbl" x="388" y="170" font-weight="700">Bounded Inheritance</text>
-  <rect class="box" x="370" y="178" width="146" height="46" rx="4" fill="#cde8d5"/>
-  <text class="lbl" x="443" y="198" text-anchor="middle" font-weight="700">Causal Propagation</text>
-  <text class="sm mu" x="443" y="213" text-anchor="middle">Sync IPC &amp; First Peer</text>
-  <rect class="box" x="370" y="240" width="146" height="40" rx="4" fill="#f7d4d4"/>
-  <text class="lbl" x="443" y="264" text-anchor="middle" font-weight="700">Fan-Out &amp; Depth Cap</text>
-  <rect class="box" x="370" y="294" width="146" height="38" rx="4" fill="#eaecef"/>
-  <text class="sm" x="443" y="317" text-anchor="middle" font-weight="700">Epoch &amp; Service Guard</text>
+  <rect class="grp" x="350" y="178" width="164" height="186" rx="5"/>
+  <circle cx="366" cy="194" r="8.5" fill="#1c1917"/><text class="s sm" x="366" y="197" text-anchor="middle" style="fill:#ffffff;font-weight:700">2</text>
+  <text class="lbl" x="380" y="198" font-weight="700">Bounded Inheritance</text>
+  <rect class="box" x="362" y="208" width="140" height="44" rx="4" fill="#cde8d5"/>
+  <text class="lbl" x="432" y="227" text-anchor="middle" font-weight="700">Causal Propagation</text>
+  <text class="sm mu" x="432" y="241" text-anchor="middle">Sync IPC &amp; First Peer</text>
+  <rect class="box" x="362" y="266" width="140" height="38" rx="4" fill="#f7d4d4"/>
+  <text class="lbl" x="432" y="289" text-anchor="middle" font-weight="700">Fan-Out &amp; Depth Cap</text>
+  <rect class="box" x="362" y="316" width="140" height="36" rx="4" fill="#eaecef"/>
+  <text class="sm" x="432" y="332" text-anchor="middle" font-weight="700">Epoch &amp; Service Guard</text>
+  <text class="sm mu" x="432" y="345" text-anchor="middle">4 ms · &lt;50 µs stop</text>
 
   <!-- Stage 3: Stratified Dispatch -->
-  <rect class="grp" x="546" y="150" width="160" height="196" rx="5"/>
-  <circle cx="562" cy="166" r="8.5" fill="#1c1917"/><text class="s sm" x="562" y="169" text-anchor="middle" style="fill:#ffffff;font-weight:700">3</text>
-  <text class="lbl" x="576" y="170" font-weight="700">Stratified Dispatch</text>
-  <rect class="box" x="560" y="178" width="132" height="46" rx="4" fill="#cde8d5"/>
-  <text class="lbl" x="626" y="198" text-anchor="middle" font-weight="700">Critical Queue</text>
-  <text class="sm mu" x="626" y="213" text-anchor="middle">Slack-Ordered</text>
-  <rect class="box" x="560" y="240" width="132" height="40" rx="4" fill="#d6e8fa"/>
-  <text class="lbl" x="626" y="257" text-anchor="middle" font-weight="700">Interactive Queue</text>
-  <text class="sm mu" x="626" y="271" text-anchor="middle">Capped Pools</text>
-  <rect class="box" x="560" y="294" width="132" height="38" rx="4" fill="#eaecef"/>
-  <text class="lbl" x="626" y="310" text-anchor="middle" font-weight="700">Background Queue</text>
-  <text class="sm mu" x="626" y="324" text-anchor="middle">Rescue Guard</text>
+  <rect class="grp" x="536" y="178" width="154" height="186" rx="5"/>
+  <circle cx="552" cy="194" r="8.5" fill="#1c1917"/><text class="s sm" x="552" y="197" text-anchor="middle" style="fill:#ffffff;font-weight:700">3</text>
+  <text class="lbl" x="566" y="198" font-weight="700">Stratified Dispatch</text>
+  <rect class="box" x="548" y="208" width="130" height="44" rx="4" fill="#cde8d5"/>
+  <text class="lbl" x="613" y="227" text-anchor="middle" font-weight="700">Critical Queue</text>
+  <text class="sm mu" x="613" y="241" text-anchor="middle">Slack-Ordered</text>
+  <rect class="box" x="548" y="266" width="130" height="38" rx="4" fill="#d6e8fa"/>
+  <text class="lbl" x="613" y="282" text-anchor="middle" font-weight="700">Interactive Queue</text>
+  <text class="sm mu" x="613" y="295" text-anchor="middle">Capped Pools</text>
+  <rect class="box" x="548" y="316" width="130" height="36" rx="4" fill="#eaecef"/>
+  <text class="lbl" x="613" y="331" text-anchor="middle" font-weight="700">Background Queue</text>
+  <text class="sm mu" x="613" y="344" text-anchor="middle">Rescue Guard</text>
 
   <!-- Right: Asymmetric Cores -->
-  <rect x="734" y="150" width="162" height="196" rx="5" fill="#ffffff" stroke="#1f2937" stroke-width="1"/>
-  <text class="lbl" x="815" y="166" text-anchor="middle" font-weight="700">Asymmetric Cores</text>
-  <rect class="box" x="748" y="174" width="134" height="30" rx="3" fill="#cde8d5"/>
-  <text class="lbl" x="815" y="193" text-anchor="middle" font-weight="700">Prime Core</text>
-  <rect class="box" x="748" y="214" width="40" height="36" rx="3" fill="#cde8d5" fill-opacity="0.6"/>
-  <text class="sm" x="768" y="236" text-anchor="middle" font-weight="700">Big</text>
-  <rect class="box" x="795" y="214" width="40" height="36" rx="3" fill="#cde8d5" fill-opacity="0.6"/>
-  <text class="sm" x="815" y="236" text-anchor="middle" font-weight="700">Big</text>
-  <rect class="box" x="842" y="214" width="40" height="36" rx="3" fill="#cde8d5" fill-opacity="0.6"/>
-  <text class="sm" x="862" y="236" text-anchor="middle" font-weight="700">Big</text>
-  <text class="sm mu" x="815" y="266" text-anchor="middle" font-style="italic">preemptive steer</text>
-  <rect class="box" x="748" y="276" width="28" height="58" rx="3" fill="#eaecef"/>
-  <text class="sm" x="762" y="305" text-anchor="middle" transform="rotate(-90 762 305)">Little</text>
-  <rect class="box" x="783" y="276" width="28" height="58" rx="3" fill="#eaecef"/>
-  <text class="sm" x="797" y="305" text-anchor="middle" transform="rotate(-90 797 305)">Little</text>
-  <rect class="box" x="818" y="276" width="28" height="58" rx="3" fill="#eaecef"/>
-  <text class="sm" x="832" y="305" text-anchor="middle" transform="rotate(-90 832 305)">Little</text>
-  <rect class="box" x="853" y="276" width="29" height="58" rx="3" fill="#eaecef"/>
-  <text class="sm" x="867" y="305" text-anchor="middle" transform="rotate(-90 867 305)">Little</text>
+  <rect x="712" y="178" width="144" height="186" rx="5" fill="#ffffff" stroke="#1f2937" stroke-width="1"/>
+  <text class="lbl" x="784" y="195" text-anchor="middle" font-weight="700">Asymmetric Cores</text>
+  <rect class="box" x="724" y="204" width="120" height="28" rx="3" fill="#cde8d5"/>
+  <text class="lbl" x="784" y="222" text-anchor="middle" font-weight="700">Prime Core</text>
+  <rect class="box" x="724" y="242" width="36" height="36" rx="3" fill="#cde8d5" fill-opacity="0.6"/>
+  <text class="sm" x="742" y="264" text-anchor="middle" font-weight="700">Big</text>
+  <rect class="box" x="766" y="242" width="36" height="36" rx="3" fill="#cde8d5" fill-opacity="0.6"/>
+  <text class="sm" x="784" y="264" text-anchor="middle" font-weight="700">Big</text>
+  <rect class="box" x="808" y="242" width="36" height="36" rx="3" fill="#cde8d5" fill-opacity="0.6"/>
+  <text class="sm" x="826" y="264" text-anchor="middle" font-weight="700">Big</text>
+  <text class="sm mu" x="784" y="293" text-anchor="middle" font-style="italic">preemptive steer</text>
+  <rect class="box" x="724" y="302" width="26" height="52" rx="3" fill="#eaecef"/>
+  <text class="sm" x="737" y="328" text-anchor="middle" transform="rotate(-90 737 328)">Little</text>
+  <rect class="box" x="755" y="302" width="26" height="52" rx="3" fill="#eaecef"/>
+  <text class="sm" x="768" y="328" text-anchor="middle" transform="rotate(-90 768 328)">Little</text>
+  <rect class="box" x="786" y="302" width="26" height="52" rx="3" fill="#eaecef"/>
+  <text class="sm" x="799" y="328" text-anchor="middle" transform="rotate(-90 799 328)">Little</text>
+  <rect class="box" x="817" y="302" width="27" height="52" rx="3" fill="#eaecef"/>
+  <text class="sm" x="830" y="328" text-anchor="middle" transform="rotate(-90 830 328)">Little</text>
 </g>
 </svg>
