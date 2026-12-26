@@ -1,99 +1,140 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 410" width="800" height="410" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 350" width="920" height="350" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
 <style>
-text { fill: #1f2937; font-size: 14px; }
-.m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
-.mu { fill: #6b7280; }
-.sm { font-size: 12px; }
-.xs { font-size: 11px; }
-.b { font-weight: 600; }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  text { fill: #1c1917; font-size: 11px; }
+  .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
+  .title { font-size: 14px; font-weight: 700; }
+  .panel { font-size: 12px; font-weight: 700; }
+  .lbl { font-size: 10px; }
+  .sm { font-size: 9px; }
+  .mu { fill: #4b5563; }
+  .box { stroke: #1f2937; stroke-width: 1; }
+  @keyframes ph { 0% { transform: translateX(96px); } 84% { transform: translateX(446px); } 100% { transform: translateX(446px); } }
+  .ph { animation: ph 6.0s linear infinite; }
+  @keyframes g_ui { 0%,12% { transform: scaleX(0); } 26%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
+  .g_ui { transform-box: fill-box; transform-origin: left center; animation: g_ui 6.0s linear infinite; }
+  @keyframes g_rt { 0%,24% { transform: scaleX(0); } 40%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
+  .g_rt { transform-box: fill-box; transform-origin: left center; animation: g_rt 6.0s linear infinite; }
+  @keyframes g_sf { 0%,40% { transform: scaleX(0); } 58%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
+  .g_sf { transform-box: fill-box; transform-origin: left center; animation: g_sf 6.0s linear infinite; }
+  @keyframes g_nx { 0%,72% { transform: scaleX(0); } 84%,95% { transform: scaleX(1); } 100% { transform: scaleX(0); } }
+  .g_nx { transform-box: fill-box; transform-origin: left center; animation: g_nx 6.0s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .ph, .packet { display: none; } }
 </style>
-<rect x="0.5" y="0.5" width="799" height="409" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
 <defs>
-<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
-<marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2185b"/></marker>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
 </defs>
-<text x="24" y="34" class="b">Three-tier DSQ layout and heterogeneous cluster dispatch</text>
-<text x="24" y="54" class="sm mu">fcp_enqueue() classifies tasks into three global DSQs · fcp_dispatch() drains them by core capacity</text>
 
-<!-- Global DSQs -->
-<rect x="40" y="76" width="720" height="34" rx="6" fill="#fdf2f7" stroke="#c2185b" stroke-width="1.5"/>
-<text x="54" y="98" class="m sm">FCP_DSQ_CRITICAL</text>
-<text x="230" y="98" class="xs mu">slack deadline · 2.0 ms slice</text>
-<rect x="734" y="85" width="14" height="16" rx="2" fill="#c2185b" opacity="0.92"/>
-<rect x="716" y="85" width="14" height="16" rx="2" fill="#c2185b" opacity="0.78"/>
-<rect x="698" y="85" width="14" height="16" rx="2" fill="#c2185b" opacity="0.64"/>
-<rect x="680" y="85" width="14" height="16" rx="2" fill="#c2185b" opacity="0.50"/>
+<rect width="920" height="350" fill="#ffffff"/>
+<text class="title" x="20" y="28">Token Lifetime Gates and Stratified DSQ Cluster Drain</text>
+<line x1="20" y1="42" x2="900" y2="42" stroke="#d1d5db" stroke-width="1"/>
 
-<rect x="40" y="118" width="720" height="34" rx="6" fill="#effaf8" stroke="#00897b" stroke-width="1.5"/>
-<text x="54" y="140" class="m sm">FCP_DSQ_INTERACTIVE</text>
-<text x="230" y="140" class="xs mu">fair vtime · 3.0 ms slice</text>
-<rect x="734" y="127" width="14" height="16" rx="2" fill="#00897b" opacity="0.92"/>
-<rect x="716" y="127" width="14" height="16" rx="2" fill="#00897b" opacity="0.78"/>
-<rect x="698" y="127" width="14" height="16" rx="2" fill="#00897b" opacity="0.64"/>
-<rect x="680" y="127" width="14" height="16" rx="2" fill="#00897b" opacity="0.50"/>
+<!-- Left Panel (a): Token Lifetime and Gates -->
+<text class="panel" x="238" y="66" text-anchor="middle">(a) Token Lifetime and Gates</text>
 
-<rect x="40" y="160" width="720" height="34" rx="6" fill="#f9fafb" stroke="#6b7280" stroke-width="1.5"/>
-<text x="54" y="182" class="m sm">FCP_DSQ_BACKGROUND</text>
-<text x="230" y="182" class="xs mu">fair vtime · 0.5 ms slice</text>
-<rect x="734" y="169" width="14" height="16" rx="2" fill="#6b7280" opacity="0.90"/>
-<rect x="716" y="169" width="14" height="16" rx="2" fill="#6b7280" opacity="0.76"/>
-<rect x="698" y="169" width="14" height="16" rx="2" fill="#6b7280" opacity="0.62"/>
-<rect x="680" y="169" width="14" height="16" rx="2" fill="#6b7280" opacity="0.48"/>
-<rect x="662" y="169" width="14" height="16" rx="2" fill="#6b7280" opacity="0.34"/>
+<text class="sm" x="88" y="128" text-anchor="end" font-weight="700">Root Thread</text>
+<text class="sm" x="88" y="196" text-anchor="end" font-weight="700">Downstream</text>
 
-<!-- Drain connectors -->
-<path d="M245,196 L245,234" stroke="#c2185b" stroke-width="1.6" marker-end="url(#ahc)"/>
-<circle cx="259" cy="215" r="4" fill="#c2185b"/>
-<circle cx="271" cy="215" r="4" fill="#00897b"/>
-<circle cx="283" cy="215" r="4" fill="#6b7280"/>
-<text x="293" y="219" class="xs mu">Crit → Intr → Bg</text>
+<!-- Sleep backgrounds -->
+<rect x="96" y="108" width="52" height="32" fill="#eceeef" stroke="#9ca3af" stroke-width="0.7" stroke-dasharray="3 2"/>
+<text class="sm mu" x="122" y="127" text-anchor="middle" font-style="italic">sleep</text>
+<rect x="202" y="108" width="194" height="32" fill="#eceeef" stroke="#9ca3af" stroke-width="0.7" stroke-dasharray="3 2"/>
+<text class="sm mu" x="299" y="127" text-anchor="middle" font-style="italic">inter-VSYNC sleep</text>
 
-<path d="M615,196 L615,234" stroke="#6b7280" stroke-width="1.6" marker-end="url(#ah)"/>
-<circle cx="629" cy="215" r="4" fill="#6b7280"/>
-<text x="639" y="219" class="xs mu">Bg only</text>
+<rect x="96" y="176" width="94" height="32" fill="#eceeef" stroke="#9ca3af" stroke-width="0.7" stroke-dasharray="3 2"/>
+<text class="sm mu" x="143" y="195" text-anchor="middle" font-style="italic">sleep</text>
+<rect x="336" y="176" width="110" height="32" fill="#eceeef" stroke="#9ca3af" stroke-width="0.7" stroke-dasharray="3 2"/>
+<text class="sm mu" x="391" y="195" text-anchor="middle" font-style="italic">sleep</text>
 
-<!-- big / Prime cluster -->
-<rect x="40" y="236" width="410" height="140" rx="10" fill="none" stroke="#e5e7eb" stroke-width="2"/>
-<text x="56" y="258" class="sm b">big / Prime cluster · high capacity</text>
-<text x="56" y="276" class="xs mu">drains Critical → Interactive → Background (rescue / 128)</text>
+<!-- Animated stage execution bars -->
+<g class="g_ui"><rect x="148" y="108" width="54" height="32" fill="#4e69b2"/><text class="sm" x="175" y="127" text-anchor="middle" style="fill:#ffffff;font-weight:700">UI (d=0)</text></g>
+<g class="g_rt"><rect x="190" y="176" width="70" height="32" fill="#e07a1f"/><text class="sm" x="225" y="195" text-anchor="middle" style="fill:#ffffff;font-weight:700">Render (d=1)</text></g>
+<g class="g_sf"><rect x="262" y="176" width="74" height="32" fill="#1e8e68"/><text class="sm" x="299" y="195" text-anchor="middle" style="fill:#ffffff;font-weight:700">SF/HWC (≤5)</text></g>
+<g class="g_nx"><rect x="396" y="108" width="50" height="32" fill="#4e69b2"/><text class="sm" x="421" y="127" text-anchor="middle" style="fill:#ffffff;font-weight:700">e + 1</text></g>
 
-<rect x="56" y="298" width="84" height="30" rx="5" fill="#fdf2f7" stroke="#c2185b" stroke-width="1.2"/>
-<text x="98" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="98" y="348" text-anchor="middle" class="sm">CPU4</text>
+<!-- Handoff arrow & gate annotations -->
+<line x1="190" y1="140" x2="190" y2="174" stroke="#1f2937" stroke-width="1" marker-end="url(#ah)"/>
+<text class="sm m" x="196" y="160">n_same≤1 / SYNC</text>
 
-<rect x="154" y="298" width="84" height="30" rx="5" fill="#fdf2f7" stroke="#c2185b" stroke-width="1.2"/>
-<text x="196" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="196" y="348" text-anchor="middle" class="sm">CPU5</text>
+<text class="sm mu" x="122" y="99" text-anchor="middle">block ≥ 1.2 ms</text>
+<text class="sm mu" x="299" y="99" text-anchor="middle">period 3.5–85 ms · score ≥ 2</text>
+<text class="sm mu" x="263" y="222" text-anchor="middle">inherited lease ≤ 4.0 ms</text>
 
-<rect x="252" y="298" width="84" height="30" rx="5" fill="#fdf2f7" stroke="#c2185b" stroke-width="1.2"/>
-<text x="294" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="294" y="348" text-anchor="middle" class="sm">CPU6</text>
+<!-- Mint & expiry verticals -->
+<line x1="148" y1="140" x2="148" y2="244" stroke="#4e69b2" stroke-width="1" stroke-dasharray="2 2"/>
+<line x1="362" y1="108" x2="362" y2="244" stroke="#b8332a" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text class="sm" x="367" y="160" style="fill:#b8332a;font-weight:700">t_exp</text>
 
-<rect x="350" y="298" width="84" height="30" rx="5" fill="#fdf2f7" stroke="#c2185b" stroke-width="1.2"/>
-<text x="392" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="392" y="348" text-anchor="middle" class="sm">Prime</text>
+<!-- Timeline axis & playhead -->
+<line x1="96" y1="244" x2="450" y2="244" stroke="#1f2937" stroke-width="0.9" marker-end="url(#ah)"/>
+<text class="sm" x="148" y="257" text-anchor="middle">t₀ (mint)</text>
+<text class="sm" x="255" y="257" text-anchor="middle" style="fill:#b8332a">adaptive budget (5.56–16.67 ms)</text>
+<text class="sm" x="396" y="257" text-anchor="middle">VSYNC</text>
+<line class="ph" x1="0" y1="104" x2="0" y2="244" stroke="#2b6cb0" stroke-width="1.2" opacity="0.5"/>
 
-<text x="245" y="366" text-anchor="middle" class="xs mu">direct-idle fast path + preempt kick (250 µs cooldown)</text>
+<!-- Gate summary box -->
+<rect x="20" y="276" width="434" height="44" rx="3" fill="#f9fafb" stroke="#d1d5db" stroke-width="0.8"/>
+<text class="sm" x="30" y="294"><tspan font-weight="700">Revocation:</tspan> inherited lease stops at 4.0 ms service; any active token</text>
+<text class="sm" x="30" y="309">revokes on runnable stop &lt;50 µs; root demotes after &gt;100 ms uninterrupted run.</text>
 
-<!-- LITTLE cluster -->
-<rect x="470" y="236" width="290" height="140" rx="10" fill="none" stroke="#e5e7eb" stroke-width="2"/>
-<text x="486" y="258" class="sm b">LITTLE cluster · efficiency</text>
-<text x="486" y="276" class="xs mu">drains Background DSQ only</text>
+<!-- Vertical divider -->
+<line x1="472" y1="58" x2="472" y2="332" stroke="#d1d5db" stroke-width="1"/>
 
-<rect x="486" y="298" width="76" height="30" rx="5" fill="#f9fafb" stroke="#6b7280" stroke-width="1.2"/>
-<text x="524" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="524" y="348" text-anchor="middle" class="sm">CPU0</text>
+<!-- Right Panel (b): Stratified DSQ Drain & Cluster Steering -->
+<text class="panel" x="688" y="66" text-anchor="middle">(b) Stratified DSQ Drain &amp; Preemption</text>
 
-<rect x="577" y="298" width="76" height="30" rx="5" fill="#f9fafb" stroke="#6b7280" stroke-width="1.2"/>
-<text x="615" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="615" y="348" text-anchor="middle" class="sm">CPU1</text>
+<!-- Edges layer -->
+<g class="edges">
+  <line x1="690" y1="123" x2="754" y2="123" stroke="#0f8b7d" stroke-width="1.8" marker-end="url(#ah)"/>
+  <text class="sm" x="722" y="115" text-anchor="middle" style="fill:#0f8b7d;font-weight:700">1st</text>
+  <path d="M690,197 H722 V178 H754" fill="none" stroke="#2b6cb0" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text class="sm" x="712" y="191" text-anchor="middle" style="fill:#2b6cb0;font-weight:700">2nd</text>
+  <line x1="690" y1="271" x2="754" y2="271" stroke="#4d4d4d" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text class="sm mu" x="722" y="263" text-anchor="middle">only</text>
+</g>
 
-<rect x="668" y="298" width="76" height="30" rx="5" fill="#f9fafb" stroke="#6b7280" stroke-width="1.2"/>
-<text x="706" y="317" text-anchor="middle" class="m sm">local</text>
-<text x="706" y="348" text-anchor="middle" class="sm">CPU2</text>
+<!-- Synchronized packets behind nodes -->
+<g class="packet">
+  <circle r="4.8" fill="#0f8b7d" opacity="0">
+    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.04;0.38;0.42;1"/>
+    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.42;1" path="M690,123 H756"/>
+  </circle>
+  <circle r="4.5" fill="#2b6cb0" opacity="0">
+    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.38;0.42;0.74;0.78;1"/>
+    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.38;0.78;1" path="M690,197 H722 V178 H756"/>
+  </circle>
+  <circle r="4.2" fill="#4d4d4d" opacity="0">
+    <animate attributeName="opacity" dur="6.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.16;0.20;0.88;0.92;1"/>
+    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.16;0.92;1" path="M690,271 H756"/>
+  </circle>
+</g>
 
-<text x="615" y="366" text-anchor="middle" class="xs mu">isolates compute-bound background work</text>
+<!-- Nodes layer -->
+<g class="nodes">
+  <rect class="box" x="492" y="98" width="198" height="50" rx="4" fill="#cde8d5"/>
+  <text class="lbl m" x="591" y="119" text-anchor="middle" font-weight="700">FCP_DSQ_CRITICAL</text>
+  <text class="sm mu" x="591" y="135" text-anchor="middle">slack deadline · 2.0 ms slice</text>
 
-<text x="400" y="398" text-anchor="middle" class="sm mu">critical direct-idle wakeups bypass global DSQs into a big core's local DSQ · non-big-allowed tasks route to Background</text>
+  <rect class="box" x="492" y="172" width="198" height="50" rx="4" fill="#d6e8fa"/>
+  <text class="lbl m" x="591" y="193" text-anchor="middle" font-weight="700">FCP_DSQ_INTERACTIVE</text>
+  <text class="sm mu" x="591" y="209" text-anchor="middle">fair vtime · 3.0 ms slice</text>
+
+  <rect class="box" x="492" y="246" width="198" height="50" rx="4" fill="#eaecef"/>
+  <text class="lbl m" x="591" y="267" text-anchor="middle" font-weight="700">FCP_DSQ_BACKGROUND</text>
+  <text class="sm mu" x="591" y="283" text-anchor="middle">fair vtime · 0.5 ms slice</text>
+
+  <rect class="box" x="756" y="98" width="144" height="116" rx="4" fill="#ffffff"/>
+  <rect x="756" y="98" width="144" height="24" rx="4" fill="#cde8d5" stroke="#1f2937" stroke-width="0.9"/>
+  <text class="lbl" x="828" y="114" text-anchor="middle" font-weight="700">big / Prime</text>
+  <text class="sm" x="828" y="139" text-anchor="middle">Crit → Intr → Bg</text>
+  <text class="sm mu" x="828" y="156" text-anchor="middle">direct-idle bypass</text>
+  <text class="sm mu" x="828" y="172" text-anchor="middle">preempt (250 µs cap)</text>
+  <text class="sm mu" x="828" y="194" text-anchor="middle">rescue: 1 Bg / 128</text>
+
+  <rect class="box" x="756" y="238" width="144" height="66" rx="4" fill="#eaecef"/>
+  <text class="lbl" x="828" y="262" text-anchor="middle" font-weight="700">LITTLE</text>
+  <text class="sm mu" x="828" y="279" text-anchor="middle">Background only</text>
+  <text class="sm mu" x="828" y="294" text-anchor="middle">no local-DSQ inversion</text>
+</g>
+
+<text class="sm mu" x="692" y="328" text-anchor="middle">Tasks restricted from big cores route straight to Background.</text>
 </svg>
