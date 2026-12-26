@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parse MobiSys minimal guardrail campaign into JSON, Markdown, and LaTeX."""
+"""Parse system guardrail campaign results into JSON, Markdown, and LaTeX."""
 from __future__ import annotations
 
 import json

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Minimal MobiSys Supplementary Guardrail Campaign (~12-18 minutes total)
+# System guardrail campaign (~12-18 minutes total)
 #
-# Collects ALL missing MobiSys reviewer metrics in ONE compact pass WITHOUT
-# re-running the existing JankBench / UiBench / 4-32c Scaling campaigns:
+# Collects supplementary system metrics in one pass without re-running the
+# JankBench, UiBench, or 4-32 core scaling campaigns:
 #   1. Combined 45s Real UI Scroll + System Telemetry (EEVDF, scx_lavd, scx_fcp):
 #      - Delivered FPS & 1% Low FPS (from SurfaceFlinger / gfxinfo framestats)
 #      - Per-cluster CPU Utilization % (/proc/stat: Silver / Gold / Prime)
@@ -49,7 +49,7 @@ while [ $# -gt 0 ]; do
 done
 
 TS=$(date +%Y%m%d-%H%M%S)
-OUT_DIR=${OUT_DIR:-"$ARTIFACT_DIR/results/mobisys_guardrails_${PLATFORM}_${TS}"}
+OUT_DIR=${OUT_DIR:-"$ARTIFACT_DIR/results/guardrails_${PLATFORM}_${TS}"}
 mkdir -p "$OUT_DIR"
 
 ADB=${ADB:-adb}
@@ -97,7 +97,7 @@ rsh_bg() {
   fi
 }
 
-echo "=== MobiSys Minimal Guardrail Suite ==="
+echo "=== System Guardrail Suite ==="
 echo "  Platform : $PLATFORM ($SERIAL)"
 echo "  Output   : $OUT_DIR"
 echo "  Runs     : $RUNS (UI window=${UI_DURATION_S}s, cooldown=${COOLDOWN_S}s)"
