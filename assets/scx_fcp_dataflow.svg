@@ -9,7 +9,6 @@
   .mu { fill: #4b5563; }
   .box { stroke: #1f2937; stroke-width: 1; }
   .grp { fill: none; stroke: #6b7280; stroke-width: 0.9; stroke-dasharray: 4 3; }
-  @media (prefers-reduced-motion: reduce) { .packet { display: none; } }
 </style>
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
@@ -63,30 +62,6 @@
   <path d="M718,201 V226 H746" fill="none" stroke="#0f8b7d" stroke-width="1.0" marker-end="url(#ah)"/>
   <path d="M692,260 H720 V238 H746" fill="none" stroke="#2b6cb0" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#ah)"/>
   <line x1="692" y1="313" x2="746" y2="313" stroke="#4d4d4d" stroke-width="1.1" marker-end="url(#ah)"/>
-</g>
-
-<!-- Synchronized 6.0s multi-path packets (rendered BEHIND nodes so text stays crisp) -->
-<g class="packet">
-  <!-- 1. Userspace critical spine (0% -> 42%) -->
-  <circle r="4.5" fill="#0f8b7d">
-    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.42;1" path="M96,58 H646"/>
-  </circle>
-  <!-- 2. Userspace parallel fan-out (16% -> 48%) -->
-  <circle r="4" fill="#c53030">
-    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.16;0.48;1" path="M278,58 V106 H825 V58"/>
-  </circle>
-  <!-- 3. Kernel critical token (8% -> 64% -> Prime/Big FIRST) -->
-  <circle r="5" fill="#0f8b7d">
-    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.08;0.64;1" path="M96,58 V293 H190 V195 H340 L376,201 H718 V188 H748"/>
-  </circle>
-  <!-- 4. Kernel capped fan-out -> Interactive -> Big SECOND (36% -> 86%) -->
-  <circle r="4.5" fill="#2b6cb0">
-    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.36;0.86;1" path="M443,201 V260 H720 V238 H748"/>
-  </circle>
-  <!-- 5. Kernel background -> Little isolated (20% -> 92%) -->
-  <circle r="4" fill="#4d4d4d">
-    <animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.20;0.92;1" path="M443,313 H748"/>
-  </circle>
 </g>
 
 <!-- Nodes layer -->

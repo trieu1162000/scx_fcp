@@ -10,30 +10,75 @@
   .xs { font-size: 8.3px; }
   .mu { fill: #4b5563; }
   .box { stroke: #1f2937; stroke-width: 1; }
-  @keyframes ph { 0% { transform: translateX(562px); } 82% { transform: translateX(888px); } 100% { transform: translateX(888px); } }
-  .ph { animation: ph 6.0s linear infinite; }
-  /* Bars stay fully visible at t=0 and static viewers; subtle pulse highlights active stage in sequence */
-  @keyframes p_bg { 0%,80% { opacity: 1; } 90% { opacity: 0.72; } 100% { opacity: 1; } }
-  .w_bg, .f_bg { animation: p_bg 6.0s linear infinite; }
-  @keyframes p_w1 { 0%,8% { filter: brightness(0.92); opacity: 1; } 10%,100% { opacity: 0.92; } }
-  .w_ui { animation: p_w1 6.0s linear infinite; }
-  @keyframes p_w2 { 0%,6% { opacity: 0.85; } 8%,22% { opacity: 1; } 24%,100% { opacity: 0.92; } }
-  .w_rt { animation: p_w2 6.0s linear infinite; }
-  @keyframes p_w3 { 0%,20% { opacity: 0.82; } 22%,58% { opacity: 1; } 60%,100% { opacity: 0.92; } }
-  .w_st { animation: p_w3 6.0s linear infinite; }
-  @keyframes p_w4 { 0%,56% { opacity: 0.85; } 58%,68% { opacity: 1; } 70%,100% { opacity: 0.92; } }
-  .w_sf { animation: p_w4 6.0s linear infinite; }
-  @keyframes p_miss { 0%,62% { opacity: 0.55; } 66%,95% { opacity: 1; } 100% { opacity: 0.55; } }
-  .w_miss { animation: p_miss 6.0s linear infinite; }
-  @keyframes p_f1 { 0%,7% { opacity: 1; } 9%,100% { opacity: 0.92; } }
-  .f_ui { animation: p_f1 6.0s linear infinite; }
-  @keyframes p_f2 { 0%,6% { opacity: 0.85; } 8%,15% { opacity: 1; } 17%,100% { opacity: 0.92; } }
-  .f_rt { animation: p_f2 6.0s linear infinite; }
-  @keyframes p_f3 { 0%,14% { opacity: 0.85; } 16%,23% { opacity: 1; } 25%,100% { opacity: 0.92; } }
-  .f_sf { animation: p_f3 6.0s linear infinite; }
-  @keyframes p_ok { 0%,19% { opacity: 0.55; } 23%,95% { opacity: 1; } 100% { opacity: 0.55; } }
-  .f_ok { animation: p_ok 6.0s linear infinite; }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .ph, .pulse { display: none; } }
+  /* Start-complete 8.0s cycle: 0-10% resting full frame, 10.1-13% reset, 13-83% sweep, 83-100% hold */
+  @keyframes ph {
+    0%, 10% { transform: translateX(562px); opacity: 0; }
+    12%, 13% { transform: translateX(562px); opacity: 0.7; }
+    83% { transform: translateX(888px); opacity: 0.7; }
+    85%, 100% { transform: translateX(888px); opacity: 0; }
+  }
+  .ph { animation: ph 8.0s linear infinite; }
+  @keyframes bar_bg {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 13.0% { clip-path: inset(0 100% 0 0); }
+    81.3%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .w_bg, .f_bg { animation: bar_bg 8.0s linear infinite; }
+  @keyframes bar_w_ui {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 13.0% { clip-path: inset(0 100% 0 0); }
+    17.7%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .w_ui { animation: bar_w_ui 8.0s linear infinite; }
+  @keyframes bar_w_rt {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 18.2% { clip-path: inset(0 100% 0 0); }
+    29.3%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .w_rt { animation: bar_w_rt 8.0s linear infinite; }
+  @keyframes bar_w_st {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 29.7% { clip-path: inset(0 100% 0 0); }
+    61.1%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .w_st { animation: bar_w_st 8.0s linear infinite; }
+  @keyframes bar_w_sf {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 61.5% { clip-path: inset(0 100% 0 0); }
+    68.4%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .w_sf { animation: bar_w_sf 8.0s linear infinite; }
+  @keyframes badge_miss {
+    0%, 10% { opacity: 1; }
+    10.1%, 68.4% { opacity: 0; }
+    70.5%, 100% { opacity: 1; }
+  }
+  .w_miss { animation: badge_miss 8.0s linear infinite; }
+  @keyframes bar_f_ui {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 13.0% { clip-path: inset(0 100% 0 0); }
+    18.2%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .f_ui { animation: bar_f_ui 8.0s linear infinite; }
+  @keyframes bar_f_rt {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 18.6% { clip-path: inset(0 100% 0 0); }
+    26.3%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .f_rt { animation: bar_f_rt 8.0s linear infinite; }
+  @keyframes bar_f_sf {
+    0%, 10% { clip-path: inset(0 0% 0 0); }
+    10.1%, 26.7% { clip-path: inset(0 100% 0 0); }
+    37.9%, 100% { clip-path: inset(0 0% 0 0); }
+  }
+  .f_sf { animation: bar_f_sf 8.0s linear infinite; }
+  @keyframes badge_ok {
+    0%, 10% { opacity: 1; }
+    10.1%, 37.9% { opacity: 0; }
+    40.0%, 100% { opacity: 1; }
+  }
+  .f_ok { animation: badge_ok 8.0s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; clip-path: none !important; } .ph { display: none; } }
 </style>
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
@@ -166,14 +211,6 @@
 <g class="f_sf"><rect x="626" y="221" width="52" height="24" fill="#cde8d5" stroke="#1f2937" stroke-width="0.7"/><text class="sm" x="652" y="236" text-anchor="middle">SF/HWC</text></g>
 <g class="f_ok"><rect x="686" y="222" width="60" height="22" rx="2" fill="#cde8d5" stroke="#0f8b7d" stroke-width="0.8"/><text class="sm" x="716" y="236" text-anchor="middle" style="fill:#0f8b7d;font-weight:700">On time</text></g>
 <g class="f_bg"><rect x="562" y="255" width="318" height="24" fill="#eaecef" stroke="#4d4d4d" stroke-width="0.8"/><text class="sm" x="721" y="270" text-anchor="middle">BG spinners isolated on LITTLE</text></g>
-
-<!-- Synchronized lane tokens along the bottom track of each lane (zero text overlap) -->
-<g class="pulse">
-  <circle r="2.8" fill="#4d4d4d"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.82;1" path="M562,135 H880"/></circle>
-  <circle r="2.8" fill="#c53030"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.66;1" path="M562,169 H820"/></circle>
-  <circle r="2.8" fill="#0f8b7d"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.24;1" path="M562,245 H678"/></circle>
-  <circle r="2.8" fill="#4d4d4d"><animateMotion dur="6.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.82;1" path="M562,279 H880"/></circle>
-</g>
 
 <!-- Shared VSYNC deadline + playhead -->
 <line x1="766" y1="98" x2="766" y2="294" stroke="#c53030" stroke-width="1.4" stroke-dasharray="5 3"/>
