@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 396" width="880" height="396" font-family="'Linux Libertine', Georgia, 'Times New Roman', serif">
+<style>
+  text { fill: #1c1917; font-size: 11px; }
+  .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
+  .title { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; fill: #4b5563; }
+  .lbl { font-size: 11px; }
+  .sm { font-size: 10px; }
+  .mu { fill: #4b5563; }
+  .box { stroke: #1f2937; stroke-width: 1; }
+
+  /* Start-complete 10.0s linear DSQ -> CPU dispatch choreography */
+  @keyframes card_sf {
+    0%, 8% { transform: translate(0px, 0px); opacity: 1; }
+    10% { transform: translate(0px, 0px); opacity: 1; }
+    16%, 25% { transform: translate(618px, 30px); opacity: 1; }
+    27%, 87.9% { transform: translate(618px, 30px); opacity: 0; }
+    88% { transform: translate(0px, 0px); opacity: 0; }
+    92%, 100% { transform: translate(0px, 0px); opacity: 1; }
+  }
+  .c_sf { animation: card_sf 10.0s linear infinite; }
+  @keyframes card_rt {
+    0%, 8% { transform: translate(0px, 0px); opacity: 1; }
+    29% { transform: translate(0px, 0px); opacity: 1; }
+    35%, 44% { transform: translate(468px, 30px); opacity: 1; }
+    46%, 87.9% { transform: translate(468px, 30px); opacity: 0; }
+    88% { transform: translate(0px, 0px); opacity: 0; }
+    92%, 100% { transform: translate(0px, 0px); opacity: 1; }
+  }
+  .c_rt { animation: card_rt 10.0s linear infinite; }
+  @keyframes card_ui {
+    0%, 8% { transform: translate(0px, 0px); opacity: 1; }
+    48% { transform: translate(0px, 0px); opacity: 1; }
+    54%, 63% { transform: translate(318px, 30px); opacity: 1; }
+    65%, 87.9% { transform: translate(318px, 30px); opacity: 0; }
+    88% { transform: translate(0px, 0px); opacity: 0; }
+    92%, 100% { transform: translate(0px, 0px); opacity: 1; }
+  }
+  .c_ui { animation: card_ui 10.0s linear infinite; }
+  @keyframes card_pl {
+    0%, 8% { transform: translate(0px, 0px); opacity: 1; }
+    67% { transform: translate(0px, 0px); opacity: 1; }
+    73%, 82% { transform: translate(618px, -67px); opacity: 1; }
+    84%, 87.9% { transform: translate(618px, -67px); opacity: 0; }
+    88% { transform: translate(0px, 0px); opacity: 0; }
+    92%, 100% { transform: translate(0px, 0px); opacity: 1; }
+  }
+  .c_pl { animation: card_pl 10.0s linear infinite; }
+  @keyframes card_bg {
+    0%, 8% { transform: translate(0px, 0px); opacity: 1; }
+    14% { transform: translate(0px, 0px); opacity: 1; }
+    22%, 80% { transform: translate(618px, 0px); opacity: 1; }
+    82%, 87.9% { transform: translate(618px, 0px); opacity: 0; }
+    88% { transform: translate(0px, 0px); opacity: 0; }
+    92%, 100% { transform: translate(0px, 0px); opacity: 1; }
+  }
+  .c_bg { animation: card_bg 10.0s linear infinite; }
+
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#1f2937"/></marker>
+</defs>
+
+<rect x="0.5" y="0.5" width="879" height="395" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+<text class="title" x="24" y="30">Depth-Scaled Slack Ordering and Stratified Cluster Dispatch</text>
+<text class="sub" x="24" y="49">compute_fcp_deadline() orders deeper frame stages first; fcp_dispatch() drains big/Prime by tier and isolates LITTLE.</text>
+<line x1="24" y1="60" x2="856" y2="60" stroke="#e5e7eb" stroke-width="1"/>
+
+<!-- Static DSQ containers + dashed ghost slots -->
+<g class="dsq-containers">
+  <!-- CRITICAL -->
+  <rect class="box" x="24" y="78" width="482" height="86" rx="5" fill="#cde8d5"/>
+  <text class="lbl m" x="38" y="99" font-weight="700">FCP_DSQ_CRITICAL</text>
+  <text class="sm mu m" x="492" y="99" text-anchor="end">D(t) = t + γ · B_rem / (1 + d) · 2.0 ms slice</text>
+  <rect x="38" y="112" width="136" height="40" rx="3" fill="#ffffff" fill-opacity="0.58" stroke="#1e8e68" stroke-width="0.9" stroke-dasharray="3 2"/>
+  <text class="sm mu" x="106" y="135" text-anchor="middle">head</text>
+  <rect x="188" y="112" width="136" height="40" rx="3" fill="#ffffff" fill-opacity="0.58" stroke="#e07a1f" stroke-width="0.9" stroke-dasharray="3 2"/>
+  <rect x="338" y="112" width="136" height="40" rx="3" fill="#ffffff" fill-opacity="0.58" stroke="#4e69b2" stroke-width="0.9" stroke-dasharray="3 2"/>
+
+  <!-- INTERACTIVE -->
+  <rect class="box" x="24" y="180" width="482" height="78" rx="5" fill="#d6e8fa"/>
+  <text class="lbl m" x="38" y="200" font-weight="700">FCP_DSQ_INTERACTIVE</text>
+  <text class="sm mu" x="492" y="200" text-anchor="end">fair vtime · 3.0 ms slice · capped pools</text>
+  <rect x="38" y="212" width="136" height="34" rx="3" fill="#ffffff" fill-opacity="0.58" stroke="#c53030" stroke-width="0.9" stroke-dasharray="3 2"/>
+
+  <!-- BACKGROUND -->
+  <rect class="box" x="24" y="274" width="482" height="78" rx="5" fill="#eaecef"/>
+  <text class="lbl m" x="38" y="294" font-weight="700">FCP_DSQ_BACKGROUND</text>
+  <text class="sm mu" x="492" y="294" text-anchor="end">fair vtime · 0.5 ms slice · batch / spinners</text>
+  <rect x="38" y="306" width="136" height="34" rx="3" fill="#ffffff" fill-opacity="0.65" stroke="#6b7280" stroke-width="0.9" stroke-dasharray="3 2"/>
+
+  <!-- big / Prime CPU -->
+  <rect class="box" x="592" y="78" width="264" height="172" rx="5" fill="#ffffff"/>
+  <path d="M592,106 V83 a5,5 0 0 1 5,-5 h254 a5,5 0 0 1 5,5 v23 z" fill="#cde8d5" stroke="#1f2937" stroke-width="1"/>
+  <text class="lbl" x="724" y="96" text-anchor="middle" font-weight="700">big / Prime</text>
+  <text class="sm" x="724" y="126" text-anchor="middle" font-weight="700">Crit → Intr → Bg</text>
+  <rect x="644" y="140" width="160" height="44" rx="4" fill="#f9fafb" stroke="#6b7280" stroke-width="0.9" stroke-dasharray="3 2"/>
+  <text class="sm mu" x="724" y="165" text-anchor="middle">running CPU</text>
+  <text class="sm mu" x="724" y="206" text-anchor="middle">direct-idle bypass · preempt (250 µs cap)</text>
+  <text class="sm mu" x="724" y="224" text-anchor="middle">rescue: 1 Bg / 128 · no lower-tier LOCAL</text>
+
+  <!-- LITTLE CPU -->
+  <rect class="box" x="592" y="268" width="264" height="84" rx="5" fill="#eaecef"/>
+  <text class="lbl" x="724" y="286" text-anchor="middle" font-weight="700">LITTLE</text>
+  <text class="sm mu" x="724" y="299" text-anchor="middle">Background only</text>
+  <rect x="644" y="304" width="160" height="38" rx="4" fill="#ffffff" fill-opacity="0.65" stroke="#6b7280" stroke-width="0.9" stroke-dasharray="3 2"/>
+  <text class="sm mu" x="724" y="326" text-anchor="middle">running CPU</text>
+</g>
+
+<!-- Static dispatch arrows -->
+<g class="edges">
+  <line x1="506" y1="121" x2="590" y2="121" stroke="#0f8b7d" stroke-width="1.7" marker-end="url(#ah)"/>
+  <text class="sm" x="548" y="113" text-anchor="middle" style="fill:#0f8b7d;font-weight:700">1st</text>
+  <path d="M506,219 H548 V192 H590" fill="none" stroke="#2b6cb0" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text class="sm" x="528" y="233" text-anchor="middle" style="fill:#2b6cb0;font-weight:700">2nd</text>
+  <line x1="506" y1="323" x2="590" y2="323" stroke="#4d4d4d" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text class="sm mu" x="548" y="315" text-anchor="middle">only</text>
+</g>
+
+<!-- Movable task cards (start-complete resting inside home DSQ slots) -->
+<g class="c_sf">
+  <rect x="38" y="112" width="136" height="40" rx="3" fill="#1e8e68" stroke="#135c43" stroke-width="1"/>
+  <text class="sm" x="106" y="129" text-anchor="middle" style="fill:#ffffff;font-weight:700">SF (d=2)</text>
+  <text class="sm m" x="106" y="144" text-anchor="middle" style="fill:#e6f7ef">slack B/3</text>
+</g>
+<g class="c_rt">
+  <rect x="188" y="112" width="136" height="40" rx="3" fill="#e07a1f" stroke="#9c4f0d" stroke-width="1"/>
+  <text class="sm" x="256" y="129" text-anchor="middle" style="fill:#ffffff;font-weight:700">Render (d=1)</text>
+  <text class="sm m" x="256" y="144" text-anchor="middle" style="fill:#fff4e6">slack B/2</text>
+</g>
+<g class="c_ui">
+  <rect x="338" y="112" width="136" height="40" rx="3" fill="#4e69b2" stroke="#2f4580" stroke-width="1"/>
+  <text class="sm" x="406" y="129" text-anchor="middle" style="fill:#ffffff;font-weight:700">UI (d=0)</text>
+  <text class="sm m" x="406" y="144" text-anchor="middle" style="fill:#e5ebf9">slack B/1</text>
+</g>
+<g class="c_pl">
+  <rect x="38" y="212" width="136" height="34" rx="3" fill="#f7d4d4" stroke="#c53030" stroke-width="1"/>
+  <text class="sm" x="106" y="233" text-anchor="middle" style="fill:#9b1c1c;font-weight:700">Pool (T1)</text>
+</g>
+<g class="c_bg">
+  <rect x="38" y="306" width="136" height="34" rx="3" fill="#ffffff" stroke="#4d4d4d" stroke-width="1"/>
+  <text class="sm" x="106" y="327" text-anchor="middle" font-weight="700">BG Spinner</text>
+</g>
+
+<!-- Footer note -->
+<text class="sm mu" x="440" y="378" text-anchor="middle">Urgency gain γ (1 → 1/2 → 1/4) accelerates slack decay as remaining budget B_rem falls below 60% and 40%.</text>
+</svg>

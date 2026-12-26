@@ -77,7 +77,7 @@ POLICY_SPECS: dict[str, dict[str, object]] = {
     "scx_p2dq": {"bin": "scx_p2dq", "args": ["--enable-pelt", "false"], "ops": "p2dq", "proxy": 0, "needs_big_cpus": False},
     "scx_p2dq_pelt_off": {"bin": "scx_p2dq", "args": ["--enable-pelt", "false"], "ops": "p2dq", "proxy": 0, "needs_big_cpus": False},
     "scx_lavd": {"bin": "scx_lavd", "args": [], "ops": "lavd", "proxy": 0, "needs_big_cpus": False},
-    "scx_fcp_behavioral": {"bin": "scx_fcp_behavioral", "args": [], "ops": "fcp_zh", "proxy": 0, "needs_big_cpus": True},
+    "scx_fcp_behavioral": {"bin": "scx_fcp_behavioral", "args": [], "ops": "fcp", "proxy": 0, "needs_big_cpus": True},
     "scx_fcp": {"bin": "scx_fcp", "args": [], "ops": "fcp", "proxy": 0, "needs_big_cpus": True},
     "scx_fcp_notoken": {"bin": "scx_fcp_notoken", "args": [], "ops": "fcp_nt", "proxy": 0, "needs_big_cpus": True},
     "scx_fcp_nofanout": {"bin": "scx_fcp_nofanout", "args": [], "ops": "fcp_nf", "proxy": 0, "needs_big_cpus": True},
@@ -118,7 +118,7 @@ def ops_matches(expected: str | None, actual: str) -> bool:
     if expected == "fcp":
         return actual == "fcp" or (
             actual.startswith("fcp_")
-            and not actual.startswith(("fcp_zh", "fcp_nh", "fcp_nt", "fcp_nf", "fcp_or"))
+            and not actual.startswith(("fcp_nh", "fcp_nt", "fcp_nf"))
         )
     return actual == expected or actual.startswith(expected + "_")
 

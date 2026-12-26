@@ -40,15 +40,15 @@ Reproduction pipeline for `scx_fcp`. It covers multi-core scaling with
 When the SA8155P board is connected on ADB server port `5037`:
 
 ```bash
-PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=1feeaa2f ./artifact/pipeline.sh build
-PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=1feeaa2f ./artifact/pipeline.sh launch
-PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=1feeaa2f ./artifact/pipeline.sh macro --runs 10 --out artifact/results/sa8155p_macro_10x
-PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=1feeaa2f ./artifact/pipeline.sh overhead --runs 3 --out artifact/results/sa8155p_overhead
+PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=<serial> ./artifact/pipeline.sh build
+PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=<serial> ./artifact/pipeline.sh launch
+PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=<serial> ./artifact/pipeline.sh macro --runs 10 --out artifact/results/sa8155p_macro_10x
+PLATFORM=arm64 ANDROID_ADB_SERVER_PORT=5037 SERIAL=<serial> ./artifact/pipeline.sh overhead --runs 3 --out artifact/results/sa8155p_overhead
 PLATFORM=arm64 ./artifact/pipeline.sh analyze artifact/results/sa8155p_macro_10x artifact/results/sa8155p_overhead
 ```
 
-## Integrity & Reproducibility Guarantees
+## Validation invariants
 
-- **Persistent Host Topology Verification**: On Cuttlefish (`PLATFORM=x86_64`), `scripts/harness.py` verifies every `crosvm_vcpu` thread's Linux scheduler policy (`SCHED_DEADLINE` `892us/2000us` on LITTLE half `0..C/2-1` and `SCHED_OTHER nice -10` on big half `C/2..C-1` for `dl`; `SCHED_OTHER nice 0` on all vCPUs for `sym`) **before and after every run**.
-- **Zero Timing Perturbation**: All latency campaigns enforce `kernel.bpf_stats_enabled=0`; eBPF callback cost is measured exclusively in isolated `overhead` campaigns.
-- **Forensic Audit**: `scripts/analyze.py` reads raw SQLite `ui_results` rows and `GfxMonitor` instrumentation outputs directly, verifying strict percentile monotonicity (`p50 <= p95 <= p99`) and exact frame counts.
+- **Host topology verification**: On Cuttlefish (`PLATFORM=x86_64`), `scripts/harness.py` verifies every `crosvm_vcpu` thread's Linux scheduler policy (`SCHED_DEADLINE` `892us/2000us` on LITTLE half `0..C/2-1` and `SCHED_OTHER nice -10` on big half `C/2..C-1` for `dl`, `SCHED_OTHER nice 0` on all vCPUs for `sym`) before and after every run.
+- **Isolated overhead measurement**: Latency campaigns enforce `kernel.bpf_stats_enabled=0`. eBPF callback cost is measured separately in `overhead` campaigns.
+- **Raw result verification**: `scripts/analyze.py` reads raw SQLite `ui_results` rows and `GfxMonitor` instrumentation outputs directly, verifying percentile monotonicity (`p50 <= p95 <= p99`) and frame counts.

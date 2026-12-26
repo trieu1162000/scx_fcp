@@ -6,7 +6,7 @@
 #
 # Usage:
 #   tests/uibench/run_uibench.sh -p eevdf -n 1
-#   tests/uibench/run_uibench.sh -p scx_fcp_behavioral -n 1 -r 10 \
+#   tests/uibench/run_uibench.sh -p scx_fcp -n 1 -r 10 \
 #       --tests inflating-list,bitmap-upload
 #
 # Environment:
@@ -40,6 +40,10 @@ SHUFFLE=${SHUFFLE:-0}
 INSTALL=${INSTALL:-0}
 SCHED_BIN=${SCHED_BIN:-}
 SCHED_ARGS=${SCHED_ARGS:-}
+usage() {
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
 WANTED=""
 
 while [ $# -gt 0 ]; do
@@ -54,7 +58,7 @@ while [ $# -gt 0 ]; do
         --shuffle) SHUFFLE=1; shift ;;
         --install) INSTALL=1; shift ;;
         --sched-bin) SCHED_BIN=${2:?missing binary}; shift 2 ;;
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -63,7 +67,7 @@ case "$POLICY" in
     eevdf|base) EXPECTED_STATE=disabled; DEFAULT_OPS="" ;;
     scx_fcp) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp ;;
     scx_fcp_named) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nh ;;
-    scx_fcp_behavioral|scx_fcp_zero_hint) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_zh ;;
+    scx_fcp_behavioral|scx_fcp_zero_hint) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp ;;
     scx_fcp_notoken) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nt ;;
     scx_fcp_nofanout) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nf ;;
     scx_lavd) EXPECTED_STATE=enabled; DEFAULT_OPS=lavd ;;

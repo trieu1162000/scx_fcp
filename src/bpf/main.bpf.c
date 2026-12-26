@@ -3,9 +3,10 @@
  * scx_fcp focus build: behavioral frame-root admission and bounded
  * critical-path token propagation for heterogeneous Android SoCs.
  *
- * The zero-hint build admits roots only from observed wakeup behavior. The
- * named build may additionally use the explicit PID map and the legacy comm
- * allowlist. In both builds the root unit is the task (TID), not the TGID.
+ * The default build admits roots only from observed wakeup behavior. The
+ * optional named build may additionally use the explicit PID map and the
+ * legacy comm allowlist. In both builds the root unit is the task (TID), not
+ * the TGID.
  */
 #include <scx/common.bpf.h>
 #include "intf.h"
@@ -197,8 +198,7 @@ static __attribute__((noinline)) bool task_allows_any_big_cpu(const struct task_
 	if (tcpu >= 0 && tcpu < MAX_CPUS && cpu_is_big(tcpu) &&
 	    bpf_cpumask_test_cpu(tcpu, p->cpus_ptr))
 		return true;
-	#pragma unroll
-	for (u32 i = 0; i < 16; i++) {
+	for (u32 i = 0; i < MAX_CPUS; i++) {
 		if (i >= nr_big_cpus)
 			break;
 		s32 bcpu = (s32)big_cpu_ids[i];
@@ -232,7 +232,7 @@ static __always_inline struct fcp_task_ctx *create_task_ctx(struct task_struct *
 #ifndef SCX_FCP_ZERO_HINT
 /*
  * Optional OS display-service hints (--os-hints / named profile only).
- * Compiled out in default scx_fcp (Ours) and zero-hint builds.
+ * Compiled out in the default build.
  * Contains only AOSP system display daemon/thread names, never benchmark/app names.
  */
 static __always_inline bool match_frame_comm(const char *c)
@@ -595,12 +595,15 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 	 * (excluding continuous CPU-bound spinners).
 	 */
 	/*
-	 * Same-TGID fan-out is bounded per burst for every same-TGID edge,
-	 * including a burst that follows a long sleep. The peer-wake signal is
-	 * gated by how long the waker has been running since its last wake, not
-	 * by when it started sleeping: a root that slept 60 ms and wakes a
-	 * stage immediately is still causal, while a task that has been running
-	 * for more than 50 ms is treated as a spinner.
+	 * Non-sync same-TGID fan-out is bounded per burst, including a burst
+	 * that follows a long sleep. Sync same-TGID handoffs do not consume
+	 * the non-sync fan-out budget.
+	 *
+	 * The peer-wake signal is gated by how long the waker has been running
+	 * since its last wake, not by when it started sleeping: a root that
+	 * slept 60 ms and wakes a stage immediately is still causal, while a
+	 * task that has been running for more than 50 ms is treated as a
+	 * spinner.
 	 */
 	if (wctx->last_sleep_at_ns > 0 &&
 	    wctx->last_woke_at_ns > 0 &&
@@ -609,7 +612,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 		if (wctx->woke_peer < 255)
 			wctx->woke_peer++;
 	}
-	if (same_tgid && wctx->woke_same_tgid < 255)
+	if (!sync_wake && same_tgid && wctx->woke_same_tgid < 255)
 		wctx->woke_same_tgid++;
 
 	if (!sync_wake &&
@@ -629,7 +632,7 @@ static __always_inline void fcp_token_try_inherit(struct task_struct *p,
 		return;
 
 #ifndef SCX_FCP_NO_FANOUT_CAP
-	/* Cap same-TGID fan-out per burst to 1 sequential stage handoff. */
+	/* Cap non-sync same-TGID fan-out per burst to 1 sequential handoff. */
 	if (!sync_wake && wctx->woke_same_tgid > 1) {
 		STAT_INC(stat_edges_budget_rejected);
 		return;
@@ -1537,17 +1540,28 @@ void BPF_STRUCT_OPS(fcp_exit, struct scx_exit_info *ei)
 #define FCP_OPS_NAME "fcp_nt"
 #elif defined(SCX_FCP_NO_FANOUT_CAP)
 #define FCP_OPS_NAME "fcp_nf"
-#elif defined(SCX_FCP_ZH_OPS)
-#define FCP_OPS_NAME "fcp_zh"
 #elif defined(SCX_FCP_NAMED)
 #define FCP_OPS_NAME "fcp_nh"
-#elif defined(SCX_FCP_ORACLE)
-#define FCP_OPS_NAME "fcp_or"
 #else
 #define FCP_OPS_NAME "fcp"
 #endif
 
+/*
+ * The placement paths in fcp_select_cpu(), fcp_enqueue(), and
+ * pick_target_cpu() rely on the built-in idle cpumask through
+ * scx_bpf_get_idle_cpumask() and scx_bpf_test_and_clear_cpu_idle().
+ * Request SCX_OPS_KEEP_BUILTIN_IDLE when the build headers expose it so
+ * the kernel keeps maintaining that mask. Header trees without it omit
+ * the flag and still build and load on kernels that dropped it.
+ */
+#ifdef HAVE_SCX_OPS_KEEP_BUILTIN_IDLE
+#define FCP_OPS_FLAGS		.flags = SCX_OPS_KEEP_BUILTIN_IDLE,
+#else
+#define FCP_OPS_FLAGS
+#endif
+
 SCX_OPS_DEFINE(fcp_ops,
+	       FCP_OPS_FLAGS
 	       .select_cpu		= (void *)fcp_select_cpu,
 	       .enqueue			= (void *)fcp_enqueue,
 	       .dispatch		= (void *)fcp_dispatch,

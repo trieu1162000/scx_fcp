@@ -8,7 +8,7 @@
 #   BIN_DIR         output binary directory       (default: <repo>/build/bin)
 #   LOG_DIR         build log directory           (default: <repo>/build/logs)
 #   TARGET          cargo target triple           (default: x86_64-unknown-linux-gnu)
-#   PROFILES        default named zero-hint       (space separated)
+#   PROFILES        space-separated profiles (zero-hint aliases default)
 #   BUILD_BASELINES 1 to also build scx_lavd, scx_p2dq, scx_bpfland
 #   JOBS            cargo parallelism             (default: nproc)
 #   ZSTD_A          path to libzstd.a             (auto-detected)
@@ -140,8 +140,8 @@ build_profile() {
     local env_profile=""
     local extra_env=()
     case "$profile" in
-        default) ;;
-        named|zero-hint|oracle) env_profile=$profile ;;
+        default|zero-hint) ;;
+        named) env_profile=$profile ;;
         no-token) extra_env+=(SCX_FCP_NO_TOKEN=1) ;;
         no-fanout) extra_env+=(SCX_FCP_NO_FANOUT_CAP=1) ;;
     esac

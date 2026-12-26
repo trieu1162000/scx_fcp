@@ -31,7 +31,7 @@ Commands:
                              Options: --topo dl|sym --runs 5 --suite all|jankbench|uibench --quick --resume --out DIR
   ablation [options]         Component ablation suite on JankBench (notoken, nofanout, named, full)
                              Options: --topo dl --runs 10 --quick --resume --out DIR
-  guardrails [options]       Minimal MobiSys supplementary pass (~15 min: FPS, CPU Util, DVFS/Thermal, Throughput/Geekbench, Load Sweep)
+  guardrails [options]       System guardrail suite (~15 min: FPS, CPU util, DVFS/thermal, throughput, load sweep)
                              Options: --runs 3 --duration 45 --out DIR
   analyze DIR Validate raw campaign(s), verify statistical invariants, and emit JSON summaries
   help                       Show this message
@@ -58,7 +58,7 @@ case "$cmd" in
     exec python3 "$SCRIPTS/harness.py" "$cmd" "$@"
     ;;
   guardrails)
-    exec "$SCRIPTS/run_mobisys_guardrails.sh" "$@"
+    exec "$SCRIPTS/run_guardrails.sh" "$@"
     ;;
   full)
     exec python3 "$SCRIPTS/harness.py" macro "$@"

@@ -27,6 +27,20 @@ use scx_utils::try_set_rlimit_infinity;
 use scx_utils::uei_exited;
 use scx_utils::uei_report;
 
+fn parse_log_level(value: &str) -> std::result::Result<simplelog::LevelFilter, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Ok(simplelog::LevelFilter::Off),
+        "error" => Ok(simplelog::LevelFilter::Error),
+        "warn" => Ok(simplelog::LevelFilter::Warn),
+        "info" => Ok(simplelog::LevelFilter::Info),
+        "debug" => Ok(simplelog::LevelFilter::Debug),
+        "trace" => Ok(simplelog::LevelFilter::Trace),
+        other => Err(format!(
+            "invalid log level {other:?}; expected off, error, warn, info, debug, or trace"
+        )),
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "scx_fcp",
@@ -57,13 +71,26 @@ struct Opts {
     #[clap(long, default_value_t = false)]
     force_split: bool,
 
-    /// Comma-separated list of thread IDs to register as explicit frame roots (named/oracle builds only).
+    /// Comma-separated list of thread IDs to register as explicit frame roots (named build only).
     #[clap(long, default_value = "")]
     frame_pids: String,
 
     /// Stats logging interval in seconds (0 = quiet).
     #[clap(short = 's', long, default_value = "2")]
     stats_interval_s: u64,
+
+    /// Set logging verbosity (off, error, warn, info, debug, trace).
+    #[clap(
+        long,
+        env = "SCX_FCP_LOG_LEVEL",
+        default_value = "info",
+        value_parser = parse_log_level
+    )]
+    log_level: simplelog::LevelFilter,
+
+    /// Print scheduler version and exit.
+    #[clap(short = 'V', long, action = clap::ArgAction::SetTrue)]
+    version: bool,
 
     #[clap(flatten, next_help_heading = "Libbpf Options")]
     pub libbpf: LibbpfOpts,
@@ -106,6 +133,54 @@ fn parse_frame_pids(arg: &str) -> Result<Vec<u32>> {
         pids.push(pid as u32);
     }
     Ok(pids)
+}
+
+fn parse_cpu_mask_max_id(text: &str) -> Option<usize> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut max_id: Option<usize> = None;
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let (start_text, end_text) = match part.split_once('-') {
+            Some((start, end)) => (start, end),
+            None => (part, part),
+        };
+        let start: usize = start_text.trim().parse().ok()?;
+        let end: usize = end_text.trim().parse().ok()?;
+        if start > end {
+            return None;
+        }
+        max_id = Some(max_id.map_or(end, |current| current.max(end)));
+    }
+    max_id.and_then(|id| id.checked_add(1))
+}
+
+fn detect_cpu_bound_from(root: &std::path::Path) -> Result<usize> {
+    let max_cpus = fcp_consts_MAX_CPUS as usize;
+    let bound = ["present", "possible"]
+        .iter()
+        .find_map(|name| {
+            fs::read_to_string(root.join(name))
+                .ok()
+                .and_then(|text| parse_cpu_mask_max_id(&text))
+        })
+        .unwrap_or_else(|| libbpf_rs::num_possible_cpus().unwrap_or(8));
+
+    if bound == 0 {
+        bail!("no possible CPUs found in sysfs or libbpf");
+    }
+    if bound > max_cpus {
+        bail!(
+            "CPU ID bound {bound} exceeds MAX_CPUS ({max_cpus}); \
+             cannot populate BPF topology arrays"
+        );
+    }
+    Ok(bound)
 }
 
 fn parse_cpu_list(text: &str, nr_cpus: usize) -> Option<Vec<bool>> {
@@ -187,17 +262,11 @@ fn detect_cpu_capacities(
         .unwrap_or_else(|| vec![true; nr_cpus]);
 
     let raw_caps = read_capacity_source(nr_cpus, &online, |cpu| {
-        format!(
-            "/sys/devices/system/cpu/cpu{}/cpu_capacity",
-            cpu
-        )
+        format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", cpu)
     })
     .or_else(|| {
         read_capacity_source(nr_cpus, &online, |cpu| {
-            format!(
-                "/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf",
-                cpu
-            )
+            format!("/sys/devices/system/cpu/cpu{}/acpi_cppc/highest_perf", cpu)
         })
     })
     .or_else(|| {
@@ -304,18 +373,24 @@ fn detect_cpu_capacities(
 fn main() -> Result<()> {
     let opts = Opts::parse();
 
+    if opts.version {
+        println!(
+            "scx_fcp {}",
+            build_id::full_version(env!("CARGO_PKG_VERSION"))
+        );
+        return Ok(());
+    }
+
     let build_profile = option_env!("SCX_FCP_BUILD_PROFILE");
-    if !matches!(build_profile, Some("named") | Some("oracle"))
-        && !opts.frame_pids.trim().is_empty()
-    {
+    if build_profile != Some("named") && !opts.frame_pids.trim().is_empty() {
         bail!(
-            "--frame-pids is only supported in the named/oracle build profiles (current: {})",
+            "--frame-pids is only supported in the named build profile (current: {})",
             build_profile.unwrap_or("default")
         );
     }
 
     simplelog::TermLogger::init(
-        simplelog::LevelFilter::Info,
+        opts.log_level,
         simplelog::Config::default(),
         simplelog::TerminalMode::Stderr,
         simplelog::ColorChoice::Auto,
@@ -323,9 +398,8 @@ fn main() -> Result<()> {
 
     try_set_rlimit_infinity();
 
-    let nr_cpus = libbpf_rs::num_possible_cpus()
-        .unwrap_or(8)
-        .min(fcp_consts_MAX_CPUS as usize);
+    let sysfs_cpu_root = std::path::Path::new("/sys/devices/system/cpu");
+    let nr_cpus = detect_cpu_bound_from(sysfs_cpu_root)?;
 
     let (caps, is_big, online, max_cap) =
         detect_cpu_capacities(nr_cpus, &opts.big_cpus, opts.force_split)?;
@@ -362,16 +436,15 @@ fn main() -> Result<()> {
                 little_list.push(cpu as u8);
             }
         }
-        big_list.sort_by(|&a, &b| {
-            caps[b as usize]
-                .cmp(&caps[a as usize])
-                .then(a.cmp(&b))
-        });
+        big_list.sort_by(|&a, &b| caps[b as usize].cmp(&caps[a as usize]).then(a.cmp(&b)));
 
         let max_cpus = fcp_consts_MAX_CPUS as usize;
+        if big_list.len() > max_cpus {
+            bail!("big-CPU count exceeds MAX_CPUS ({max_cpus})");
+        }
         rodata.max_cpu_cap = max_cap;
         rodata.nr_big_cpus = big_list.len() as u32;
-        for (i, &cpu) in big_list.iter().enumerate().take(max_cpus) {
+        for (i, &cpu) in big_list.iter().enumerate() {
             rodata.big_cpu_ids[i] = cpu;
         }
 
@@ -398,16 +471,30 @@ fn main() -> Result<()> {
         rodata.has_little_cores = if !little_list.is_empty() { 1 } else { 0 };
     }
 
+    /*
+     * fcp_ops currently sets only SCX_OPS_KEEP_BUILTIN_IDLE. Apply the value
+     * advertised by the running kernel BTF so header/kernel mismatches neither
+     * pass an unsupported flag nor drop a supported one.
+     */
+    {
+        let ops = open_skel.struct_ops.fcp_ops_mut();
+        let keep_builtin_idle = *scx_utils::compat::SCX_OPS_KEEP_BUILTIN_IDLE;
+
+        if keep_builtin_idle != 0 {
+            ops.flags |= keep_builtin_idle;
+        } else {
+            ops.flags = 0;
+        }
+    }
+
     let mut skel = scx_ops_load!(open_skel, fcp_ops, uei)?;
 
     for pid in frame_pids {
         let val: u8 = bpf_intf::fcp_root_key_FCP_ROOT_KEY_PID as u8;
-        skel.maps.frame_root_pids.update(
-            &pid.to_ne_bytes(),
-            &val.to_ne_bytes(),
-            MapFlags::ANY,
-        )
-        .with_context(|| format!("failed to register frame PID {pid}"))?;
+        skel.maps
+            .frame_root_pids
+            .update(&pid.to_ne_bytes(), &val.to_ne_bytes(), MapFlags::ANY)
+            .with_context(|| format!("failed to register frame PID {pid}"))?;
     }
 
     let struct_ops = scx_ops_attach!(skel, fcp_ops)?;
@@ -439,9 +526,7 @@ fn main() -> Result<()> {
                 /* Cumulative since attach; see README "Telemetry" for field semantics. */
                 info!(
                     "[scx_fcp] tiers: critical={} interactive={} background={}",
-                    bss.stat_crit_enqueues,
-                    bss.stat_intr_enqueues,
-                    bss.stat_bg_enqueues,
+                    bss.stat_crit_enqueues, bss.stat_intr_enqueues, bss.stat_bg_enqueues,
                 );
                 info!(
                     "[scx_fcp] placement: select_big={} select_little={} preempt_kicks={} kicks_capped={} starvation_rescues={}",
@@ -497,15 +582,13 @@ fn main() -> Result<()> {
                     bss.stat_enq_no_target,
                 );
                 let avg_budget_ms = if bss.stat_fcp_tokens_issued > 0 {
-                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64
-                        / 1_000_000.0
+                    (bss.stat_root_budget_sum_ns / bss.stat_fcp_tokens_issued) as f64 / 1_000_000.0
                 } else {
                     0.0
                 };
                 info!(
                     "[scx_fcp] ltpo: root_budget_uses={} avg_budget_ms={:.3}",
-                    bss.stat_fcp_tokens_issued,
-                    avg_budget_ms,
+                    bss.stat_fcp_tokens_issued, avg_budget_ms,
                 );
             }
         }
@@ -515,4 +598,81 @@ fn main() -> Result<()> {
     let ei = uei_report!(&mut skel, uei)?;
     info!("scx_fcp exited: {:?}", ei);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_log_level_accepts_case_and_whitespace() {
+        assert_eq!(parse_log_level("INFO"), Ok(simplelog::LevelFilter::Info));
+        assert_eq!(
+            parse_log_level(" debug "),
+            Ok(simplelog::LevelFilter::Debug)
+        );
+    }
+
+    #[test]
+    fn parse_log_level_rejects_unknown_and_empty_values() {
+        assert!(parse_log_level("verbose").is_err());
+        assert!(parse_log_level("").is_err());
+    }
+
+    fn mock_cpu_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scx_fcp_cpu_bound_{}_{}",
+            std::process::id(),
+            label
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create mock sysfs directory");
+        dir
+    }
+
+    #[test]
+    fn parses_sparse_cpu_mask_bound() {
+        assert_eq!(parse_cpu_mask_max_id("0-3,8-11\n"), Some(12));
+        assert_eq!(parse_cpu_mask_max_id("0"), Some(1));
+        assert_eq!(parse_cpu_mask_max_id("0-3,,8"), None);
+        assert_eq!(parse_cpu_mask_max_id(""), None);
+    }
+
+    #[test]
+    fn sparse_online_mask_keeps_high_cpu_ids() {
+        let online = parse_cpu_list("0-3,8-11", 12).expect("parse sparse online mask");
+        assert!(online[0]);
+        assert!(online[3]);
+        assert!(!online[4]);
+        assert!(online[8]);
+        assert!(online[11]);
+    }
+
+    #[test]
+    fn sysfs_bound_uses_highest_cpu_id() {
+        let dir = mock_cpu_dir("present");
+        fs::write(dir.join("present"), "0-3,8-11\n").expect("write present mask");
+        assert_eq!(
+            detect_cpu_bound_from(&dir).expect("detect sparse bound"),
+            12
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = mock_cpu_dir("possible");
+        fs::write(dir.join("possible"), "0-3,64-69\n").expect("write possible mask");
+        assert_eq!(
+            detect_cpu_bound_from(&dir).expect("detect fallback bound"),
+            70
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sysfs_bound_over_max_cpus_names_limit() {
+        let dir = mock_cpu_dir("too_many");
+        fs::write(dir.join("present"), "0-128\n").expect("write oversized mask");
+        let err = detect_cpu_bound_from(&dir).expect_err("oversized bound must fail");
+        assert!(err.to_string().contains("MAX_CPUS"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

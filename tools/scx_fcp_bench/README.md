@@ -18,6 +18,6 @@ tools/scx_fcp_bench/fcp_frame_bench \
   --scheduler baseline --frames 120 --hz 60 --stage-us 700 --bg-workers 2
 ```
 
-The binary is a glibc x86-64 executable. On the Android Cuttlefish guest,
-push it beside the scheduler binaries and invoke it through
-`/data/local/tmp/scx/run_scx.sh`.
+The binary is a glibc x86-64 executable. On an Android Cuttlefish guest, run
+it through `tests/synthetic/run_fcp_frame_bench.sh` or push it beside the
+scheduler binaries under `/data/local/tmp/scx/` and invoke it directly.
