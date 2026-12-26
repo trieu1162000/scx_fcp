@@ -6,7 +6,7 @@
 #
 # Usage:
 #   tests/uibench/run_uibench.sh -p eevdf -n 1
-#   tests/uibench/run_uibench.sh -p scx_fcp_behavioral -n 1 -r 10 \
+#   tests/uibench/run_uibench.sh -p scx_fcp -n 1 -r 10 \
 #       --tests inflating-list,bitmap-upload
 #
 # Environment:
@@ -67,7 +67,7 @@ case "$POLICY" in
     eevdf|base) EXPECTED_STATE=disabled; DEFAULT_OPS="" ;;
     scx_fcp) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp ;;
     scx_fcp_named) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nh ;;
-    scx_fcp_behavioral|scx_fcp_zero_hint) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_zh ;;
+    scx_fcp_behavioral|scx_fcp_zero_hint) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp ;;
     scx_fcp_notoken) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nt ;;
     scx_fcp_nofanout) EXPECTED_STATE=enabled; DEFAULT_OPS=fcp_nf ;;
     scx_lavd) EXPECTED_STATE=enabled; DEFAULT_OPS=lavd ;;

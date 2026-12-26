@@ -3,9 +3,10 @@
  * scx_fcp focus build: behavioral frame-root admission and bounded
  * critical-path token propagation for heterogeneous Android SoCs.
  *
- * The zero-hint build admits roots only from observed wakeup behavior. The
- * named build may additionally use the explicit PID map and the legacy comm
- * allowlist. In both builds the root unit is the task (TID), not the TGID.
+ * The default build admits roots only from observed wakeup behavior. The
+ * optional named build may additionally use the explicit PID map and the
+ * legacy comm allowlist. In both builds the root unit is the task (TID), not
+ * the TGID.
  */
 #include <scx/common.bpf.h>
 #include "intf.h"
@@ -231,7 +232,7 @@ static __always_inline struct fcp_task_ctx *create_task_ctx(struct task_struct *
 #ifndef SCX_FCP_ZERO_HINT
 /*
  * Optional OS display-service hints (--os-hints / named profile only).
- * Compiled out in default scx_fcp (Ours) and zero-hint builds.
+ * Compiled out in the default build.
  * Contains only AOSP system display daemon/thread names, never benchmark/app names.
  */
 static __always_inline bool match_frame_comm(const char *c)
@@ -1539,12 +1540,8 @@ void BPF_STRUCT_OPS(fcp_exit, struct scx_exit_info *ei)
 #define FCP_OPS_NAME "fcp_nt"
 #elif defined(SCX_FCP_NO_FANOUT_CAP)
 #define FCP_OPS_NAME "fcp_nf"
-#elif defined(SCX_FCP_ZH_OPS)
-#define FCP_OPS_NAME "fcp_zh"
 #elif defined(SCX_FCP_NAMED)
 #define FCP_OPS_NAME "fcp_nh"
-#elif defined(SCX_FCP_ORACLE)
-#define FCP_OPS_NAME "fcp_or"
 #else
 #define FCP_OPS_NAME "fcp"
 #endif

@@ -71,7 +71,7 @@ struct Opts {
     #[clap(long, default_value_t = false)]
     force_split: bool,
 
-    /// Comma-separated list of thread IDs to register as explicit frame roots (named/oracle builds only).
+    /// Comma-separated list of thread IDs to register as explicit frame roots (named build only).
     #[clap(long, default_value = "")]
     frame_pids: String,
 
@@ -382,11 +382,9 @@ fn main() -> Result<()> {
     }
 
     let build_profile = option_env!("SCX_FCP_BUILD_PROFILE");
-    if !matches!(build_profile, Some("named") | Some("oracle"))
-        && !opts.frame_pids.trim().is_empty()
-    {
+    if build_profile != Some("named") && !opts.frame_pids.trim().is_empty() {
         bail!(
-            "--frame-pids is only supported in the named/oracle build profiles (current: {})",
+            "--frame-pids is only supported in the named build profile (current: {})",
             build_profile.unwrap_or("default")
         );
     }
